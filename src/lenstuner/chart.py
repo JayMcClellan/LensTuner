@@ -26,6 +26,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib import patheffects  # noqa: E402
+from matplotlib.axes import Axes  # noqa: E402
 from matplotlib.backends.backend_pdf import PdfPages  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 from matplotlib.font_manager import FontProperties  # noqa: E402
@@ -871,6 +872,7 @@ def _figure(profiles: list[Profile], title: str = "",
             fig.text(MARGINS["left"] / W, (y - 0.05 - table_in - WARNING_GAP_IN) / H,
                      "\n".join(warning_lines), fontsize=WARNING_PT, color=WARNING_COLOR,
                      ha="left", va="top", linespacing=WARNING_LINE_IN * 72 / WARNING_PT / 1.2)
+        fig.summary_bottom_in = y - 0.05 - table_in - warnings_h   # for `_summary_box`
         y -= table_h
     y -= heading
     axs = []
@@ -1109,6 +1111,31 @@ def _write_jpeg(fig, path: Path, box: Bbox | None = None) -> None:
         img = img.resize((round(img.width * 0.9), round(img.height * 0.9)), Image.LANCZOS)
 
 
+SUMMARY_IMAGE = "summary"     # the first page's table as an image: <name>.summary.png
+
+
+def _summary_box(fig) -> Bbox | None:
+    """Where the title, legend, summary table and warnings are on the first page `fig` (inches
+    from the bottom left), for an image of them without the graph under; None if `fig` has no
+    table. They are the figure's own texts and marks above the table's bottom."""
+    bottom = getattr(fig, "summary_bottom_in", None)
+    if bottom is None:
+        return None
+    renderer = fig.canvas.get_renderer()
+    boxes = []
+    for a in fig.get_children():
+        if a is fig.patch or isinstance(a, Axes):
+            continue
+        try:
+            box = a.get_window_extent(renderer)
+        except (AttributeError, TypeError):
+            continue
+        box = Bbox(box.get_points() / fig.dpi)
+        if box.width > 0 and box.height > 0 and box.y0 >= bottom - 0.02:
+            boxes.append(box)
+    return Bbox.union(boxes) if boxes else None
+
+
 def write_image(fig, folder: Path, name: str, box: Bbox | None = None) -> list[Path]:
     """One graph as `<name>.png` (cropped to its content, or to `box`, inches from the bottom
     left) and `<name>.jpg` (for posting) in `folder`."""
@@ -1134,7 +1161,8 @@ def draw(profiles: list[Profile], path: str | Path, title: str = "", pages=(), i
     images (such as each lens's edge map in a comparison) for the end of the PDF, one per page.
     `plots` (name, figure; `plot.py`) are a comparison's measure-against-parameter graphs: each
     goes in the charts folder as `<name>.<plot name>` and in the PDF, two to a page where they
-    fit, on the first pages after the summary page. Returns the files written."""
+    fit, on the first pages after the summary page. The summary table, with the title and legend
+    over it, is also an image of its own: `<name>.summary`. Returns the files written."""
     if (pages or images) and len(profiles) != 1:
         raise ValueError("extra pages go only with a chart of one lens")
     base = Path(path)
@@ -1155,6 +1183,8 @@ def draw(profiles: list[Profile], path: str | Path, title: str = "", pages=(), i
     with PdfPages(pdf) as doc:
         for f in [*figs, *pages, *extra]:
             doc.savefig(f)
+    box = _summary_box(figs[0])               # the table on the first page, for posting
+    table_files = write_image(figs[0], folder, f"{stem}.{SUMMARY_IMAGE}", box) if box else []
     for f in [*figs, *extra]:
         plt.close(f)
     written = [pdf, *written]
@@ -1172,7 +1202,7 @@ def draw(profiles: list[Profile], path: str | Path, title: str = "", pages=(), i
         plt.close(f)
     for name, f in images:
         written += write_image(f, folder, f"{stem}.{name}")
-    return written
+    return written + table_files
 
 
 EDGE_IMAGE = "edges"      # the edge map's image in a lens's charts folder: <name>.edges.png

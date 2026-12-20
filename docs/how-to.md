@@ -405,7 +405,9 @@ lenstuner -chart -output=a_vs_b [-title="Lens A vs Lens B"] a.profile.json b.pro
 It's preferable to run this command in an empty directory, with relative paths to any number of lens
 profiles (12 or fewer is recommended). This generates a report comparing the lens profiles, written
 as `a_vs_b.pdf` (using the name given by the `-output` parameter), with each graph also as a PNG
-and a JPG in `charts` beside it (`a_vs_b.blur.png` and so on).
+and a JPG in `charts` beside it (`a_vs_b.blur.png` and so on). The summary table from the
+first page, with the title and legend over it, is there too as `a_vs_b.summary.png` and `.jpg`,
+for posting.
 
 It also writes a `chart.cfg` beside the report that records how the chart was made: the profiles
 in order, the title and the plots. To make the chart again, say after measuring one of the lenses

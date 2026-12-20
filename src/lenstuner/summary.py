@@ -263,6 +263,10 @@ def table(fig, profiles: list[Profile], top_in: float) -> float:
     if fig is not None:
         fig.add_artist(plt.Line2D([left / W, (W - left) / W], [1 - (y - 0.02) / H] * 2,
                                   color="0.75", lw=0.6))
+        # the version over the rule's left end, where the table's image (`chart.draw`), which can
+        # travel without the graphs, still has it: it says whether results are comparable
+        fig.text((left + 0.05) / W, 1 - (y - 0.02 - 0.06) / H, chart.BRAND, ha="left",
+                 va="bottom", fontsize=chart.SMALL_PT, color="0.4", fontstyle="italic")
     y += 0.06
     for n in names:
         put(left + 0.05, y, n, fontsize=CELL_PT)

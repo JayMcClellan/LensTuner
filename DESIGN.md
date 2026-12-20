@@ -32,6 +32,9 @@ writes a profile and a chart, and corrects images, stacked or not, with the prof
    kept in the profile with the others, with a linear axis labeled as given (else the name as
    words). Each is a graph in `charts` and, two to a page where they fit, in the PDF on the pages
    after the summary page.
+   The first page's title, legend, summary table and warnings are also an image of their own,
+   `<name>.summary.png` and `.jpg` in `charts` (`chart._summary_box`: the page's own texts and
+   marks down to the table's bottom, without the graph under it), for posting.
    A chart made from file names also writes `chart.cfg` beside it (`chartcfg.py`): TOML with the
    profiles (relative to the folder, in order), `title`, `plot`, `brand` and, when it differs
    from the folder's name, `output`. `lenstuner -chart` in that folder, or `lenstuner -chart
