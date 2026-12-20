@@ -1,12 +1,9 @@
 name: tests
 
-# Runs on every push to main and every pull request, and can also be started by hand (Actions
-# tab > tests > Run workflow). Each job stops after a time limit: a hung test must not run for
-# the six hours GitHub allows by default.
+# Runs only when started by hand (Actions tab > tests > Run workflow), never on a push or a pull
+# request: the tests are run locally, and the full matrix takes about 40 minutes. Each job stops
+# after a time limit: a hung test must not run for the six hours GitHub allows by default.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 concurrency:
