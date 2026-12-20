@@ -1,0 +1,31 @@
+name: tests
+
+# Runs only when started by hand (Actions tab > tests > Run workflow), never on a push, so that
+# it uses no minutes unasked. Each job stops after a time limit: a hung test must not run for
+# the six hours GitHub allows by default.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.13"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 45 || 20 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - run: ruff check src tests
+      - run: pytest -q
+        timeout-minutes: ${{ matrix.os == 'windows-latest' && 40 || 15 }}
