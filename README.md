@@ -34,15 +34,25 @@ Sharp text printed on plastic, while not ideal, can also work:
 
 ![Text target](docs/images/text1.jpg)
 
-**1. Install.** LensTuner needs Python 3.11 or newer:
+**1. Install.** LensTuner is installed with [uv](https://docs.astral.sh/uv/), which also provides
+the Python it needs (3.11 or newer). If you don't have uv yet, install it first. On Windows, paste
+this into PowerShell:
+
+```
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+(On Linux and macOS: `curl -LsSf https://astral.sh/uv/install.sh | sh`.) Then **close that window
+and open a new one**, so that the new `uv` command is found. Then install LensTuner, which takes a
+minute or two because it downloads its image-processing libraries:
 
 ```
 uv tool install git+https://github.com/JayMcClellan/LensTuner
 ```
 
-This uses [uv](https://docs.astral.sh/uv/), which also installs Python if you don't have it, and
-adds a `lenstuner` command that works from any folder. (`pipx install git+https://github.com/JayMcClellan/LensTuner` works too.)
-To update to a newer version, add `--reinstall` to the command.
+This adds a `lenstuner` command that works from any folder. (If uv is still not recognized in a
+new window, restart Windows. `pipx install git+https://github.com/JayMcClellan/LensTuner` also
+works, if you already use pipx.) To update to a newer version, add `--reinstall` to the command.
 LensTuner is tested on Windows and Linux. macOS should work but is untested, and camera raw files
 aren't read on Intel Macs (export TIFFs instead).
 
