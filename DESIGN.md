@@ -32,9 +32,15 @@ writes a profile and a chart, and corrects images, stacked or not, with the prof
    kept in the profile with the others, with a linear axis labeled as given (else the name as
    words). Each is a graph in `charts` and, two to a page where they fit, in the PDF on the pages
    after the summary page.
+   A chart made from file names also writes `chart.cfg` beside it (`chartcfg.py`): TOML with the
+   profiles (relative to the folder, in order), `title`, `plot`, `brand` and, when it differs
+   from the folder's name, `output`. `lenstuner -chart` in that folder, or `lenstuner -chart
+   <folder>`, makes the chart again from it, reading the profiles as they are; it takes no
+   options (edit the file). A chart from file names replaces the file; one chart to a folder.
 
 **Command line:**
-- No arguments, or one folder (or its `lenstuner.cfg`): measure (`settings.py`).
+- No arguments, or one folder (or its `lenstuner.cfg`): measure (`settings.py`). (`-chart`
+  alone, or with a folder: make the chart again from `chart.cfg`.)
 - Otherwise exactly one action, `-correct` or `-chart`, with options as `-key` or `-key=value`
   and inputs as bare file paths.
 - Unknown keys, malformed `-key=value`, wrong value types, out-of-range values, missing required

@@ -46,7 +46,6 @@ def test_good_commands(files):
     (["-correct", "-profile=P", "-iterations=2.5", "S"], "must be a whole number"),
     (["-correct", "-profile=P", "-iterations=0", "S"], "at least 1"),
     (["-correct", "-profile=P", "-tv=0.002", "S"], "-tv is not an option of -correct"),
-    (["-chart"], "needs one or more"),
     (["-chart", "-mag=3", "P"], "is not an option of -chart"),
 ])
 def test_bad_commands(files, args, message):

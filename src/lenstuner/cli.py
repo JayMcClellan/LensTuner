@@ -27,7 +27,9 @@ USAGE = {
                "[-iterations=3] [-sensor=35.64] [-output=out.tif] image.tif   "
                "(or a folder of images, with -output=folder)",
     "chart": "lenstuner -chart [-output=compare] [-title=\"A title\"] "
-             "[-plot=center_blur:f_number,...] a.profile.json b.profile.json ...",
+             "[-plot=center_blur:f_number,...] a.profile.json b.profile.json ...   "
+             "(it writes a chart.cfg beside the chart; lenstuner -chart [folder] makes the "
+             "chart again from the folder's chart.cfg)",
 }
 
 
@@ -70,7 +72,7 @@ _OPTIONS = {
 }
 _INPUTS = {          # (minimum, maximum) number of bare file paths, and what they are
     "correct": (1, 1, "an image to correct (.tif, .png or .exr), or a folder of images"),
-    "chart": (1, 10**6, "one or more .profile.json files"),
+    "chart": (1, 10**6, "one or more .profile.json files, or a folder with a chart.cfg"),
 }
 
 
@@ -136,6 +138,11 @@ def parse(argv: list[str]) -> Command:
     for key, spec in allowed.items():
         if spec.required and key not in options:
             raise UsageError(f"-{action} needs -{key}=value", action)
+    if action == "chart" and (not inputs or (len(inputs) == 1 and Path(inputs[0]).is_dir())):
+        if options:                         # the chart.cfg in the folder says how, not the line
+            raise UsageError("a chart made again from a folder's chart.cfg takes no options: "
+                             "edit the chart.cfg", action)
+        return Command(action, None, {}, inputs)
     lo, hi, what = _INPUTS[action]
     if not lo <= len(inputs) <= hi:
         raise UsageError(f"-{action} needs {what}"
@@ -409,20 +416,28 @@ def _correct_image(cmd: Command, prof, path: Path, out: Path) -> None:
 
 
 def _chart(cmd: Command) -> None:
-    from lenstuner import chart, profile, summary
+    from lenstuner import chart, chartcfg, profile, summary
 
-    if "brand" in cmd.options:
-        chart.BRAND = str(cmd.options["brand"])
-    out = cmd.options.get("output") or "compare"
-    paths = [Path(p) for p in cmd.inputs]
+    again = not cmd.inputs or Path(cmd.inputs[0]).is_dir()     # from a folder's chart.cfg
+    if again:
+        cfg = chartcfg.load(cmd.inputs[0] if cmd.inputs else Path.cwd())
+        paths, out, title, plot_option, brand = (cfg.profiles, str(cfg.output), cfg.title,
+                                                 cfg.plot, cfg.brand)
+    else:
+        paths = [Path(p) for p in cmd.inputs]
+        out = cmd.options.get("output") or "compare"
+        title = str(cmd.options.get("title", ""))
+        plot_option = str(cmd.options.get("plot", ""))
+        brand = str(cmd.options.get("brand", ""))
+    if brand:
+        chart.BRAND = brand
     notes = summary.find_notes(Path(out).parent)        # notes.md or notes.txt beside the chart
     profiles = [profile.load(p) for p in paths]
-    title = str(cmd.options.get("title", ""))
     plots = []
-    if "plot" in cmd.options:
+    if plot_option:
         from lenstuner import plot
         plots = [(plot.image_name(m, x), plot.figure(profiles, m, x, title))
-                 for m, x in plot.parse(str(cmd.options["plot"]))]
+                 for m, x in plot.parse(plot_option)]
     files = chart.draw(profiles, out, title,
                        image_pages=[i for p in paths for i in chart.lens_images(p)],
                        notes=notes, plots=plots)
@@ -431,9 +446,13 @@ def _chart(cmd: Command) -> None:
                                  if maps else "")
           + f" and its {(len(files) - 1) // 2} graphs (PNG and JPG) in "
           f"{files[0].parent / chart.CHARTS_FOLDER}")
+    if not again:
+        cfg_path = chartcfg.write(paths, out, title, plot_option, brand)
+        print(f"wrote {cfg_path}: run lenstuner -chart in that folder to make the chart again")
 
 
 def main(argv: list[str] | None = None) -> int:
+    from lenstuner.chartcfg import ChartConfigError
     from lenstuner.io import ImageError
     from lenstuner.measure import MeasureError
     from lenstuner.plot import PlotError
@@ -454,7 +473,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"lenstuner: {e}\n{_usage(e.action)}", file=sys.stderr)
             return 2
         return {"correct": _correct, "chart": _chart}[cmd.action](cmd) or 0
-    except (ImageError, ProfileError, MeasureError, SettingsError, SummaryError, PlotError) as e:
+    except (ImageError, ProfileError, MeasureError, SettingsError, SummaryError, PlotError,
+            ChartConfigError) as e:
         print(f"lenstuner: {e}", file=sys.stderr)
         return 1
     return 0

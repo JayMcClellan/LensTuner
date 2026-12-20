@@ -407,6 +407,18 @@ profiles (12 or fewer is recommended). This generates a report comparing the len
 as `a_vs_b.pdf` (using the name given by the `-output` parameter), with each graph also as a PNG
 and a JPG in `charts` beside it (`a_vs_b.blur.png` and so on).
 
+It also writes a `chart.cfg` beside the report that records how the chart was made: the profiles
+in order, the title and the plots. To make the chart again, say after measuring one of the lenses
+again, or to change the title, edit `chart.cfg` if you like and run, in that folder:
+
+```
+lenstuner -chart
+```
+
+(or `lenstuner -chart folder` from elsewhere). The `chart.cfg` is the only record, so give each
+comparison a folder of its own. A chart made again from the command line, with file names,
+replaces it.
+
 The comparison table and charts are the same as for a single-lens report, except that in some cases
 they may have multiple vertical scales e.g. when comparing lenses with different
 magnifications.
