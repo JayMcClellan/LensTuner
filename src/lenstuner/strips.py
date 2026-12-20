@@ -34,6 +34,8 @@ import hashlib
 import json
 import math
 import os
+import shutil
+import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -721,37 +723,46 @@ def pass2(work: list[tuple[Path, list[Path], Survey, Sites]], say=lambda *_: Non
     with these sites: only the frames some strip needs, read once each, in parallel."""
     jobs = []
     sizes = []
-    for frames_folder, frames, sv, sites in work:
-        folder = folder_for(frames_folder)
-        want = _strips_settings(frames, sv, sites)
-        try:
-            d = json.loads((folder / "strips.json").read_text(encoding="utf-8"))
-            if d == want and (folder / "strips.npy").is_file():
-                continue
-        except (OSError, ValueError):
-            pass
-        (folder / "strips.json").unlink(missing_ok=True)
-        s = 2 * sites.half + 1
-        np.lib.format.open_memmap(folder / "strips.npy", mode="w+", dtype=np.float16,
-                                  shape=(len(sites.site), s, 3, 3))
-        np.savez(folder / "sites.npz", **sites.arrays())
-        nrm = np.c_[sites.nx, sites.ny].astype(np.float64)
-        used = np.unique(sites.frame)
-        for k in used:
-            idx = np.nonzero(sites.frame == k)[0]
-            jobs.append((Path(frames[k]), sv.level, idx, sites.pos[idx],
-                         nrm[sites.site[idx]], sites.half, folder / "strips.npy"))
-        sizes.append(sv.width * sv.height)
-        say(f"  {folder.parent.name}: pass 2 reads {len(used)} of {len(frames)} frames "
-            f"for {len(sites.x)} sites")
-        (folder / "pending.json").write_text(json.dumps(want), encoding="utf-8")
-    if not jobs:
-        return
-    n = processes(len(jobs), PASS2_BYTES_PER_PIXEL * max(sizes), limit)
-    say(f"  pass 2: reading {len(jobs)} frames, {n} at a time...")
-    with pool(n) as run:
-        for _ in run(_pass2_frame, jobs):
-            pass
+    made = []                           # (the strips file as made, where it belongs)
+    # Each frame's rows are scattered through the series' file, and the workers write and flush
+    # them through a memory map. That is slow on a network drive, and can fail there (WinError 59),
+    # so the file is made in a local temporary folder and copied to the series' folder in one go.
+    with tempfile.TemporaryDirectory(prefix="lenstuner-") as tmp:
+        for frames_folder, frames, sv, sites in work:
+            folder = folder_for(frames_folder)
+            want = _strips_settings(frames, sv, sites)
+            try:
+                d = json.loads((folder / "strips.json").read_text(encoding="utf-8"))
+                if d == want and (folder / "strips.npy").is_file():
+                    continue
+            except (OSError, ValueError):
+                pass
+            (folder / "strips.json").unlink(missing_ok=True)
+            s = 2 * sites.half + 1
+            local = Path(tmp) / f"{len(made)}.npy"
+            np.lib.format.open_memmap(local, mode="w+", dtype=np.float16,
+                                      shape=(len(sites.site), s, 3, 3))
+            made.append((local, folder / "strips.npy"))
+            np.savez(folder / "sites.npz", **sites.arrays())
+            nrm = np.c_[sites.nx, sites.ny].astype(np.float64)
+            used = np.unique(sites.frame)
+            for k in used:
+                idx = np.nonzero(sites.frame == k)[0]
+                jobs.append((Path(frames[k]), sv.level, idx, sites.pos[idx],
+                             nrm[sites.site[idx]], sites.half, local))
+            sizes.append(sv.width * sv.height)
+            say(f"  {folder.parent.name}: pass 2 reads {len(used)} of {len(frames)} frames "
+                f"for {len(sites.x)} sites")
+            (folder / "pending.json").write_text(json.dumps(want), encoding="utf-8")
+        if not jobs:
+            return
+        n = processes(len(jobs), PASS2_BYTES_PER_PIXEL * max(sizes), limit)
+        say(f"  pass 2: reading {len(jobs)} frames, {n} at a time...")
+        with pool(n) as run:
+            for _ in run(_pass2_frame, jobs):
+                pass
+        for local, final in made:
+            shutil.copyfile(local, final)
     for frames_folder, *_ in work:
         folder = folder_for(frames_folder)
         pending = folder / "pending.json"

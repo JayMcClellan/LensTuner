@@ -119,6 +119,26 @@ def test_the_result_doesnt_depend_on_how_much_runs_at_once(color, tmp_path):
     assert np.array_equal(one.focus["z"], r.focus["z"])
 
 
+def test_the_strips_file_is_made_away_from_the_series_folder_and_then_copied(tmp_path,
+                                                                            monkeypatch):
+    """Its rows are written scattered through a memory map, which a network drive does slowly (and
+    can fail at): so the series' folder, which may be on one, only gets the finished file."""
+    made = []
+    real = np.lib.format.open_memmap
+
+    def spy(path, *args, **kwargs):
+        if kwargs.get("mode") == "w+":                    # (np.load maps existing files too)
+            made.append(path)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(np.lib.format, "open_memmap", spy)
+    frames, _ = make_focus_series(W, H, 12, SIGMA0)
+    _measure(tmp_path, frames)
+    assert len(made) == 1
+    assert tmp_path not in made[0].parents and not made[0].exists()   # made elsewhere, then gone
+    assert (tmp_path / "target1" / "strips" / "strips.npy").is_file()
+
+
 def test_frames_no_site_needs_are_not_read_again(tmp_path):
     """A series that runs on far past focus: pass 2 reads only the frames within a site's window
     (3 focus widths, about 1.5 frames here) of the edges' focus, not the 12 far ones added."""
