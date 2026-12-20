@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lenstuner"
-version = "0.9.2"
+version = "0.9.3"
 description = "Measure blur, light falloff, chromatic aberration, astigmatism and field curvature from focus series or single images of a target with sharp edges, and correct images with the result."
 readme = "README.md"
 keywords = ["lens", "optics", "MTF", "blur", "chromatic aberration", "microscopy", "macro", "photography"]
