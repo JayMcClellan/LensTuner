@@ -52,6 +52,8 @@ CELL = 16                    # px of a level: the sharpness table's cells
 REGISTER_CELLS = 2.0        # frames moving by more than this many cells are registered (`survey`)
 MAX_COLUMNS = 256            # the table's columns at most: longer series merge frames
 STRONG_CELL = 0.25           # a cell's strongest edge this share of the 99th percentile: strong
+FRAME_EDGE_REL = 0.3         # a cell's width in a frame counts where its edge is this share of its
+#                              best in any frame (else it is noise, far from focus)
 WEAK_CELL = 0.1              # ... and this share at least, to give sites
 MIN_STRONG_CELLS = 30        # a level needs this many strong cells to be chosen
 MAX_LEVEL_B = 4.0            # the working level: the finest with b no more than this (px)
@@ -413,35 +415,45 @@ def _cell_index(x, y, grid: tuple[int, int], f: int) -> np.ndarray:
 def _columns(folder: Path, n: int, register: tuple | None = None):
     """Per level, the sharpness table (columns, cells): each column the narrowest strong width
     over its frames (frames merged when there are more than MAX_COLUMNS), and the cells'
-    strongest strength over all frames; and frames per column. With `register` (the frames'
-    motion, and the frame's width and height) each frame's cells are moved to where they are in
-    the reference frame first, so that a cell is the same part of the target in every frame:
-    where the frames move by more than a cell, the unregistered cells see an edge in too few
-    frames."""
+    strongest strength over all frames; and frames per column. A cell's width in a frame counts
+    only where its edge there is at least FRAME_EDGE_REL of its strongest edge in any frame: a
+    frame far from a cell's focus has no edge there, only noise, whose ridges are narrow and
+    would otherwise be taken for the sharpest edges. With `register` (the frames' motion, and
+    the frame's width and height) each frame's cells are moved to where they are in the
+    reference frame first, so that a cell is the same part of the target in every frame: where
+    the frames move by more than a cell, the unregistered cells see an edge in too few frames."""
     per = max(1, math.ceil(n / MAX_COLUMNS))
     ncol = math.ceil(n / per)
     s2: dict[int, np.ndarray] = {}
     pa: dict[int, np.ndarray] = {}
     grid: dict[int, tuple[int, int]] = {}
-    for k in range(n):
-        with np.load(folder / f"{k:06d}.npz") as z:
-            for f in LEVELS:
-                cs = z[f"cs{f}"].astype(np.float32)
-                cp = z[f"cp{f}"]
-                if f not in s2:
-                    s2[f] = np.full((ncol, len(cs)), np.nan, np.float32)
-                    pa[f] = np.zeros(len(cs), np.float32)
-                    gw, gh = (int(v) for v in z[f"g{f}"])
-                    grid[f] = (gw, gh)
-                col = k // per
-                if register is None:
-                    s2[f][col] = np.fmin(s2[f][col], cs)
-                    pa[f] = np.maximum(pa[f], cp)
-                    continue
-                to = _reference_cells(grid[f], f, register[0][k], register[1], register[2])
-                inside = to >= 0
-                np.fmin.at(s2[f][col], to[inside], cs[inside])
-                np.maximum.at(pa[f], to[inside], cp[inside])
+    for strongest in (True, False):          # the cells' strongest edges first, then the widths
+        for k in range(n):
+            with np.load(folder / f"{k:06d}.npz") as z:
+                for f in LEVELS:
+                    cs = z[f"cs{f}"].astype(np.float32)
+                    cp = z[f"cp{f}"]
+                    if f not in s2:
+                        s2[f] = np.full((ncol, len(cs)), np.nan, np.float32)
+                        pa[f] = np.zeros(len(cs), np.float32)
+                        gw, gh = (int(v) for v in z[f"g{f}"])
+                        grid[f] = (gw, gh)
+                    col = k // per
+                    if register is None:
+                        if strongest:
+                            pa[f] = np.maximum(pa[f], cp)
+                        else:
+                            s2[f][col] = np.fmin(s2[f][col], np.where(
+                                cp >= FRAME_EDGE_REL * pa[f], cs, np.nan))
+                        continue
+                    to = _reference_cells(grid[f], f, register[0][k], register[1], register[2])
+                    inside = to >= 0
+                    if strongest:
+                        np.maximum.at(pa[f], to[inside], cp[inside])
+                    else:
+                        keep = inside.copy()
+                        keep[inside] = cp[inside] >= FRAME_EDGE_REL * pa[f][to[inside]]
+                        np.fmin.at(s2[f][col], to[keep], cs[keep])
     return s2, pa, grid, per
 
 

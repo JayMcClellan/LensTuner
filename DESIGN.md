@@ -280,6 +280,10 @@ of the same rules.
 **The survey** (`survey`), from pass 1's files alone:
 - **A sharpness table:** per cell, per frame, its narrowest strong σ² (frames merged in groups
   past 256, so the table stays small however long the series).
+  A cell's σ² in a frame counts only where its edge there is at least 0.3 (`FRAME_EDGE_REL`) of
+  its strongest in any frame: far from a cell's focus a frame has only noise, whose ridges are
+  narrow and faint, and a series that runs on far past focus (the usual stack settings) has
+  many such frames; without the rule they would set b, W and the rough focus.
 - **The working level** is the finest whose strong cells' narrowest σ is at most 4 px: a lens
   whose blur spans many pixels is worked on a smaller copy of each frame, where its edges are a
   few pixels wide. b is their median narrowest σ there.

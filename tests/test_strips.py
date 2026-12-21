@@ -139,6 +139,29 @@ def test_the_strips_file_is_made_away_from_the_series_folder_and_then_copied(tmp
     assert (tmp_path / "target1" / "strips" / "strips.npy").is_file()
 
 
+def test_frames_without_edges_at_a_cell_dont_give_its_sharpest_width(tmp_path):
+    """Far from focus a frame has no edge in a cell, only noise, whose ridges are narrow and faint:
+    a series that runs on far past focus has many such frames, and their widths must not be taken
+    for the sharpest edge (a blur scale of 0.2 px, a focus width of whole series, no sites)."""
+    n, cells = 40, 4
+    for k in range(n):
+        out = {}
+        for f in strips.LEVELS:
+            cs = np.full(cells, np.nan, np.float16)
+            cp = np.zeros(cells, np.float32)
+            cs[0], cp[0] = 0.06, 0.012                    # noise: a narrow ridge, and faint
+            if 17 <= k <= 23:                             # the cell's own edge, in and near focus
+                width2 = 2.0 + 0.8 * (k - 20) ** 2
+                cs[0], cp[0] = width2, 0.1 / np.sqrt(width2 / 2.0)
+            out.update({f"cs{f}": cs, f"cp{f}": cp, f"g{f}": np.array([cells, 1], np.int32)})
+        np.savez(tmp_path / f"{k:06d}.npz", **out)
+    s2, pa, grid, per = strips._columns(tmp_path, n)
+    focus, smin, half, seen = strips._focus_per_cell(s2[1], per)
+    assert smin[0] == pytest.approx(2.0, rel=0.01)
+    assert focus[0] == pytest.approx(20.0, abs=0.5)
+    assert seen[0] == 7                                   # the noise frames are not counted
+
+
 def test_frames_no_site_needs_are_not_read_again(tmp_path):
     """A series that runs on far past focus: pass 2 reads only the frames within a site's window
     (3 focus widths, about 1.5 frames here) of the edges' focus, not the 12 far ones added."""
