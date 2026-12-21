@@ -679,8 +679,17 @@ shows the worse of the two directions.
   low (an ideal lens's edge of 17 px blur, 10 % low in ±24 px), which is why it scales.
   The profiles are averaged by (radius ring, angle of the edge normal from the radius: 8 × 4
   groups), and the MTF50 of each average is read off (Tukey-windowed LSF, finite-difference
-  response undone); each group's σ² less its profiles' mean `defocus2`. Aligning on each edge's
-  own center is what lets curved and ragged edges, such as dots, work.
+  response undone), divided by the window's gain (below); each group's σ² less its profiles'
+  mean `defocus2`. Aligning on each edge's own center is what lets curved and ragged edges, such
+  as dots, work.
+- **The window's gain** (`mtf.window_gain`). Even scaled, a profile is only so long and the LSF's
+  outer half is tapered, so the slowly falling tails of diffraction are partly cut: that raises
+  the middle frequencies, and an ideal lens's edge reads 0.7 % (λ/NA of 2 px) to 4 % (12 px
+  and more) sharp. The gain is that overreading, from an ideal lens's edge at the working NA
+  over a square pixel, read through the same window and sampling; every group's MTF50 is
+  divided by it. Every lens has at least diffraction's tails, so it never makes a blur read
+  soft; an aberrated lens's heavier tails (0.15–0.3 wave of spherical aberration, 0.2 wave of
+  astigmatism, in a wave-optics simulation) still read 0.2–1.5 % sharp.
 - **Field.** The groups are records (ρ, cos² of the angle to the radius, σ², count). The model is
   the usual σ² = a0 + bρ² + cρ⁴, radial and tangential sharing a0, with no target-stretch term:
   whatever the target does to the blur is part of the measurement. The radial-minus-tangential

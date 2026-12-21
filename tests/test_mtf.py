@@ -234,3 +234,41 @@ def test_a_diffraction_blurred_edge_reads_its_blur_with_a_window_scaled_to_it():
     assert read(*mtf.grid(0.0)) == pytest.approx(blur_px, rel=0.12)
     assert read(*mtf.grid(13.0)) == pytest.approx(blur_px, rel=0.03)
     assert read(*mtf.grid(0.0)) < 0.93 * read(*mtf.grid(13.0))
+
+
+def _ideal_edge(lam_na_px, n=1024, dx=0.125):
+    """An aberration-free lens's edge from its 2-D pupil (lambda / NA in px), over square pixels,
+    and its true MTF50 (cycles/px)."""
+    f = np.fft.fftfreq(n, dx)
+    fx, fy = np.meshgrid(f, f)
+    pupil = ((fx * fx + fy * fy) * lam_na_px ** 2 <= 1).astype(float)
+    lsf = np.fft.fftshift((np.abs(np.fft.ifft2(pupil)) ** 2).sum(0))
+    k = int(round(1 / dx))
+    lsf = np.convolve(lsf, np.ones(k) / k, mode="same")
+    otf = np.abs(np.fft.rfft(np.fft.ifftshift(lsf)))
+    otf /= otf[0]
+    nu = np.fft.rfftfreq(n, dx)
+    j = np.nonzero(otf < 0.5)[0][0]
+    true = nu[j - 1] + (otf[j - 1] - 0.5) / (otf[j - 1] - otf[j]) * (nu[j] - nu[j - 1])
+    esf = np.cumsum(lsf)
+    return (np.arange(n) - n // 2) * dx, esf / esf[-1], true
+
+
+@pytest.mark.parametrize("lam_na_px", [4.5, 6.8, 10.7])
+def test_the_window_gain_takes_out_what_the_window_cuts_from_diffractions_tails(lam_na_px):
+    """f50's window cuts an ideal lens's slowly falling tails and reads its blur 2 to 4 % low;
+    divided by window_gain, the reading is the true MTF50."""
+    x, esf, true = _ideal_edge(lam_na_px)
+    half, step = mtf.grid(0.235 * lam_na_px)
+    read = mtf.f50(np.interp(np.arange(-half, half + step / 2, step), x, esf), step)
+    sigma_d = mtf.SIGMA_PER_F50 / (mtf._AIRY_X50 * 2 / lam_na_px)
+    gain = mtf.window_gain(sigma_d, step)
+    assert read / true - 1 == pytest.approx(gain - 1, abs=0.005)
+    assert read / gain == pytest.approx(true, rel=0.005)
+
+
+def test_the_window_gain_grows_with_the_pixels_the_blur_spans():
+    step = mtf.grid(1.0)[1]
+    gains = [mtf.window_gain(mtf.SIGMA_PER_F50 / (mtf._AIRY_X50 * 2 / lam), step)
+             for lam in (2.0, 4.5, 10.7)]
+    assert 1.0 < gains[0] < gains[1] < gains[2] < 1.06

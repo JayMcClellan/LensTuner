@@ -331,11 +331,22 @@ behind the line, or in the measurement, is probably off. Some possible causes:
   working magnification assuming the lens's pupil magnification is 1. A lens with a larger pupil
   magnification has a larger NA than that at high magnification. Giving `na` or
   `working_f_number` directly avoids the assumption.
-- **A wrong `magnification` or `pixel_pitch_um`.** Blur at the subject scales directly with both.
+- **A wrong `magnification` or `pixel_pitch_um`.** Blur at the subject scales directly with both,
+  unless a checkerboard sets the magnification (`grid_square_mm`): then neither matters, only the
+  square's size.
 - **Light of shorter wavelength than assumed.** The limit uses `wavelength_nm` (550 by default);
   bluer light blurs less.
 - **Sharpening or noise reduction** in the camera or software before the images were saved, or a
   contrast curve that isn't undone. Raw files and linear images avoid both.
+- **Demosaicing.** A color camera's sensor sees one color per pixel, and the software that
+  fills in the others can make edges a few percent steeper than the lens made them (in a
+  simulation, a common gradient-corrected method by 5 %, others less, and simple ones blur
+  instead). A monochrome camera avoids it.
+- **Light that doesn't fill the lens.** A small or distant light behind a transparent target
+  lights it from a narrow range of angles, which makes its edges sharper than an evenly lit
+  lens would show them: by about 8 % when the light's cone is as wide as the lens's, and much
+  more when narrower. A diffuser close behind the target, wide enough to fill a cone two or
+  three times the lens's, makes it negligible.
 - **Clipped whites.** A white cut off at the camera's top value makes edges steeper. LensTuner
   warns when many pixels of a series sit at the brightest value; use less light or a shorter
   exposure.
