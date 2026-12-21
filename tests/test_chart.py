@@ -901,3 +901,20 @@ def test_the_image_widths_under_the_px_bars_follow_the_bars_left_to_right():
     text = " ".join(t.get_text() for t in fig.findobj(Text))
     plt.close(fig)
     assert "(8192 / 5792 wide)" in text
+
+
+@pytest.mark.parametrize("share,warns", [(1.10, False), (0.98, False), (0.90, True)])
+def test_the_diffraction_warning_is_what_the_blur_graph_shows(share, warns):
+    """It warns when the graph's curve is well under its Diffraction Limit line (more than a
+    few percent, the measurement's own uncertainty): not for a single low dot, nor against the
+    limit at another NA than the line's."""
+    p = _profile()
+    line = chart._Curves(p).diffraction                        # the line, um at the subject
+    to_px = 1 / (chart.BLUR_PER_SIGMA * p.optics.subject_um_per_px)
+    sigma = share * line * to_px                               # flat, at this share of it
+    flat = pf.BlurField((sigma ** 2, 0.0, 0.0), (sigma ** 2, 0.0, 0.0), 0.97, (0.0, 0.0),
+                        p.mtf50.diffraction_sigma_px)
+    dots = [(r, sigma, sigma) for r in (0.1, 0.5, 0.9)]        # the curve is fitted to the dots
+    p = dataclasses.replace(p, mtf50=flat, chart_bins=dots)
+    c = chart._Curves(p)
+    assert c.below_diffraction == warns

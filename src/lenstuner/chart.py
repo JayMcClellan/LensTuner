@@ -64,6 +64,8 @@ FRAME_EDGE = 0.01         # ... and this close, the axis end itself is the mark 
 BLUR_PER_SIGMA = mtf.BLUR_PER_SIGMA     # reported blur = 1 / (2 MTF50) = 2.67 sigma
 MIN_DEPTH_TOP = 1.0       # the focus graphs reach at least this share of the depth of field:
 #                           well under it is mostly noise, which drawn large looks like shape
+BELOW_DIFFRACTION = 0.95   # the blur curve under this share of the Diffraction Limit line warns:
+#                            a few percent is within what a blur is measured to
 MIN_CA_TOP = 1.0          # the lateral CA graph reaches at least this many times the largest
 #                           diffraction limit of its lenses (at the working NA): CA well
 #                           under the finest blur the lens can give is minor, and drawn large
@@ -270,7 +272,10 @@ class _Curves:
                                         np.array([b[2] for b in p.ca_bins])) * self.um
         limit = MAX_SIGMA_FACTOR * own
         self.beyond_limit = bool(len(self.dots_y) and self.dots_y.max() > limit)
-        self.below_diffraction = bool(len(self.dots_y) and self.dots_y.min() < own)
+        # what the graph shows: its curve well under its Diffraction Limit line
+        curve = getattr(self, "blur_y", None)
+        self.below_diffraction = bool(curve is not None and len(curve)
+                                      and curve.min() < BELOW_DIFFRACTION * self.diffraction)
         # one depth of field at the subject, um, at the working NA: the focus graphs' unit and
         # their right-hand scale
         self.dof_subject_um = (depth_of_field_um(p.optics.na, p.optics.wavelength_um)

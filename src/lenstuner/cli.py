@@ -336,8 +336,7 @@ def _print_summary(prof) -> None:
            if "center_blur_um" in m else "")
     print(f"  blur at the center {to_um * center:.2f} um{dot}, at the edge {to_um * edge:.2f} um "
           f"(diffraction alone: {to_um * field.diffraction_sigma_px:.2f} um)")
-    sr, st = field.sigmas_unclamped(0.0)
-    if min(sr, st, center, edge) < field.diffraction_sigma_px:
+    if chart._Curves(prof).below_diffraction:          # as the chart's blur graph shows it
         print("warning: the blur reads sharper than the predicted diffraction limit")
 
 
