@@ -266,8 +266,8 @@ def measure(inputs: list[Path], mag: float | None, pixel_um: float,
         say("images: monochrome (R, G and B alike), so no chromatic aberration is measured")
     signed_step, step_um = step_um, abs(step_um) if step_um else step_um
     if step_um is None and any(len(frames_of(i)) > 1 for i in inputs):
-        say("no step given: each edge is measured at its sharpest frame, and the NA and "
-            "the focus results (axial CA, astigmatism, field curvature) aren't measured")
+        say("no step given: focus is followed by frame, and the NA and the focus results "
+            "(axial CA, astigmatism, field curvature) aren't measured")
     # where to start: the magnification and NA given, or first guesses
     mag_start = mag
     if mag_start is None:

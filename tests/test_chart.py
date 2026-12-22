@@ -332,7 +332,7 @@ def test_draw_writes_a_letter_pdf_and_each_graph_as_a_png_and_a_forum_sized_jpeg
     files = chart.draw([_profile("a"), _profile("b")], tmp_path / "out")
     assert [f.relative_to(tmp_path).as_posix() for f in files] == [
         "out.pdf", "charts/out.blur.png", "charts/out.blur.jpg", "charts/out.lateral_ca.png",
-        "charts/out.lateral_ca.jpg"]
+        "charts/out.lateral_ca.jpg", "charts/out.summary.png", "charts/out.summary.jpg"]
     pdf = PdfReader(files[0])
     assert len(pdf.pages) == 2                  # the summary and blur, then lateral CA
     page = pdf.pages[0].mediabox
@@ -356,7 +356,8 @@ def _margins(img):
 def test_the_png_and_jpeg_are_cropped_to_the_chart_with_a_thin_margin(tmp_path):
     files = chart.draw([_profile("a"), _profile("b")], tmp_path / "c")
     for f in files[1:]:
-        assert max(_margins(Image.open(f))) < 0.04
+        small = ".summary." in f.name                  # a smaller image: the same pad is more of it
+        assert max(_margins(Image.open(f))) < (0.06 if small else 0.04)
 
 
 def test_the_chart_is_compact(tmp_path):
@@ -408,6 +409,28 @@ def test_chart_command_writes_all_three_files(tmp_path, capsys):
     assert (tmp_path / "cmp.pdf").is_file()
     assert all((tmp_path / "charts" / f"cmp.lateral_ca.{e}").is_file() for e in ("png", "jpg"))
     assert pf.load(b).label == "Second"
+
+
+def test_the_summary_table_is_an_image_of_its_own_without_the_graph_under_it(tmp_path):
+    a, b = tmp_path / "a.profile.json", tmp_path / "b.profile.json"
+    pf.save(_profile("a"), a)
+    pf.save(_profile("b", label="Second"), b)
+    assert main(["-chart", f"-output={tmp_path / 'cmp'}", "-title=Hello", str(a), str(b)]) == 0
+    charts = tmp_path / "charts"
+    png, jpg = charts / "cmp.summary.png", charts / "cmp.summary.jpg"
+    assert png.is_file() and jpg.is_file()
+    with Image.open(png) as table, Image.open(charts / "cmp.blur.png") as graph:
+        assert table.height < table.width * 0.9            # the table, not the page
+        assert table.height < graph.height * 1.5
+    pages = chart.page_figures([pf.load(a), pf.load(b)], "Hello")
+    version = [t for t in pages[0].texts if t.get_text() == chart.BRAND]
+    assert len(version) == 1                   # over the table's rule, so it is in the image
+    assert version[0].get_position()[1] * pages[0].get_figheight() > pages[0].summary_bottom_in
+    box = chart._summary_box(pages[0])
+    assert box is not None and box.y1 > pages[0].get_figheight() - 1.0   # from the title down
+    assert box.y0 > pages[0].get_figheight() * 0.3                      # and not to the page's foot
+    for f in pages:
+        plt.close(f)
 
 
 def test_one_subject_scale_in_mm_per_magnification_under_both_graphs():
@@ -595,7 +618,8 @@ def test_one_lens_with_focus_data_gets_four_pdf_pages_with_the_edge_map(tmp_path
     assert len(PdfReader(files[0]).pages) == 4
     names = {f.name for f in files[1:]}
     kinds = [k for k in chart.GRAPH_ORDER if k != "relative_illumination"]
-    assert {f"lens.{k}.{e}" for k in (*kinds, chart.EDGE_IMAGE) for e in ("png", "jpg")} == names
+    images = (*kinds, chart.EDGE_IMAGE, chart.SUMMARY_IMAGE)
+    assert {f"lens.{k}.{e}" for k in images for e in ("png", "jpg")} == names
 
 
 def test_a_comparison_gets_each_lens_map_images_as_pages(tmp_path):
@@ -877,3 +901,20 @@ def test_the_image_widths_under_the_px_bars_follow_the_bars_left_to_right():
     text = " ".join(t.get_text() for t in fig.findobj(Text))
     plt.close(fig)
     assert "(8192 / 5792 wide)" in text
+
+
+@pytest.mark.parametrize("share,warns", [(1.10, False), (0.98, False), (0.90, True)])
+def test_the_diffraction_warning_is_what_the_blur_graph_shows(share, warns):
+    """It warns when the graph's curve is well under its Diffraction Limit line (more than a
+    few percent, the measurement's own uncertainty): not for a single low dot, nor against the
+    limit at another NA than the line's."""
+    p = _profile()
+    line = chart._Curves(p).diffraction                        # the line, um at the subject
+    to_px = 1 / (chart.BLUR_PER_SIGMA * p.optics.subject_um_per_px)
+    sigma = share * line * to_px                               # flat, at this share of it
+    flat = pf.BlurField((sigma ** 2, 0.0, 0.0), (sigma ** 2, 0.0, 0.0), 0.97, (0.0, 0.0),
+                        p.mtf50.diffraction_sigma_px)
+    dots = [(r, sigma, sigma) for r in (0.1, 0.5, 0.9)]        # the curve is fitted to the dots
+    p = dataclasses.replace(p, mtf50=flat, chart_bins=dots)
+    c = chart._Curves(p)
+    assert c.below_diffraction == warns

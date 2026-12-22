@@ -32,9 +32,18 @@ writes a profile and a chart, and corrects images, stacked or not, with the prof
    kept in the profile with the others, with a linear axis labeled as given (else the name as
    words). Each is a graph in `charts` and, two to a page where they fit, in the PDF on the pages
    after the summary page.
+   The first page's title, legend, summary table and warnings are also an image of their own,
+   `<name>.summary.png` and `.jpg` in `charts` (`chart._summary_box`: the page's own texts and
+   marks down to the table's bottom, without the graph under it), for posting.
+   A chart made from file names also writes `chart.cfg` beside it (`chartcfg.py`): TOML with the
+   profiles (relative to the folder, in order), `title`, `plot`, `brand` and, when it differs
+   from the folder's name, `output`. `lenstuner -chart` in that folder, or `lenstuner -chart
+   <folder>`, makes the chart again from it, reading the profiles as they are; it takes no
+   options (edit the file). A chart from file names replaces the file; one chart to a folder.
 
 **Command line:**
-- No arguments, or one folder (or its `lenstuner.cfg`): measure (`settings.py`).
+- No arguments, or one folder (or its `lenstuner.cfg`): measure (`settings.py`). (`-chart`
+  alone, or with a folder: make the chart again from `chart.cfg`.)
 - Otherwise exactly one action, `-correct` or `-chart`, with options as `-key` or `-key=value`
   and inputs as bare file paths.
 - Unknown keys, malformed `-key=value`, wrong value types, out-of-range values, missing required
@@ -66,10 +75,11 @@ I/O).
   read too (`settings.find_series`), and its strips stay where they were.
   The series of one measurement are pooled, so they share all the settings. `step_um` isn't
   needed when every one is a single image, and a series may leave it out too (steps unknown or
-  uneven): each edge is measured at its sharpest frame, with the alignment's scale free, and
-  with no NA from the blur growth and no focus graphs (a command line note; a warning in the
-  report when the edges are in focus for under a frame, which reads the blur low). Neither
-  single images nor such series can measure the NA, so they need it given.
+  uneven): focus is followed by frame, not by distance (the focus surface too), with the
+  alignment's scale free, and with no NA from the blur growth and no focus graphs (a command
+  line note; a warning in the report when the edges are in focus for under a frame, which reads
+  the blur low). Neither single images nor such series can measure the NA, so they need it
+  given.
 - Every value is checked (type, range, one of each group, unknown keys); an error names the file
   and the setting. The profile records the settings it was measured with (`settings`).
 - The sensor width the profile stores (`measured_on.sensor_mm`, the default for `-correct`) is
@@ -271,6 +281,10 @@ of the same rules.
 **The survey** (`survey`), from pass 1's files alone:
 - **A sharpness table:** per cell, per frame, its narrowest strong σ² (frames merged in groups
   past 256, so the table stays small however long the series).
+  A cell's σ² in a frame counts only where its edge there is at least 0.3 (`FRAME_EDGE_REL`) of
+  its strongest in any frame: far from a cell's focus a frame has only noise, whose ridges are
+  narrow and faint, and a series that runs on far past focus (the usual stack settings) has
+  many such frames; without the rule they would set b, W and the rough focus.
 - **The working level** is the finest whose strong cells' narrowest σ is at most 4 px: a lens
   whose blur spans many pixels is worked on a smaller copy of each frame, where its edges are a
   few pixels wide. b is their median narrowest σ there.
@@ -345,7 +359,7 @@ at other distances, between the middle ones'. Kept as one file (`strips.npy`, ha
   focus, where each color's fit is good.
 - **Edge profile for MTF50:** the sampled brightness across an edge, not an MTF curve. Many
   profiles are pooled to measure MTF50 and the blur plotted on the chart. In the strip nearest
-  gray's focus, each color's pixels are binned by their distance from that color's own center
+  the series' focus surface (below), each color's pixels are binned by their distance from that color's own center
   (so lateral CA, which is easily corrected, doesn't count), scaled 0 to 1 between its own
   levels, times its share of gray's rise, and averaged in 193 bins out to ±24 px (0.25 px
   apart), or for soft edges out to ±10 × their blur scale b, as far as the lens's slowly falling
@@ -354,7 +368,20 @@ at other distances, between the middle ones'. Kept as one file (`strips.npy`, ha
   color per bin, and the bins a color leaves empty are filled once many profiles are pooled
   (`mtf.fit_profiles`), where the three are added. A profile with any sample beyond 1.5 of its
   rise isn't clean: its levels nearly met, and scaling between them blew it up. Each carries the
-  blur it has from being up to half a frame from focus, g (v − k)², which the MTF50 fit takes off.
+  blur it has from its strip's frame being up to half a frame from the surface, r (z − k)², r the
+  series' median growth of σ² per frame², which the MTF50 fit takes off.
+- **The focus surface** (`_focus_surface`): a tilted plane plus ρ² and ρ⁴ about the frame's
+  center, fitted to the valid edges' gray focus and again without those over 3 robust sigmas
+  from it; five terms, so it is stiff. A target is flat or nearly, so the edges' own focus
+  differs from it only by noise, the lens's field curvature (which the surface follows) and
+  its astigmatism (the surface lies between the two foci). The blur profiles are taken on it,
+  as a stack takes each place from one depth: an edge at its own focus would leave out the
+  blur astigmatism gives across it, and noise in its own focus would take it a little off
+  the true one. Every edge at a place then reads the same blur spot along its own normal,
+  which is what the field model's radial and tangential split assumes. An edge whose strips
+  don't reach the surface gives no profile. The console says how far the edges' own focus
+  scatters about it. (The core blur, the lateral CA and the focus samples stay at each
+  edge's own focus.)
 - **Each color's focus** is its own parabola's v, at the same edge as gray's, so what is common to
   the three (tilt, focus travel, the target's shape) cancels in axial color. The focus samples
   for the field curvature leave out sites within 8 b of an edge at more than 30° to theirs: at a
@@ -666,8 +693,17 @@ shows the worse of the two directions.
   low (an ideal lens's edge of 17 px blur, 10 % low in ±24 px), which is why it scales.
   The profiles are averaged by (radius ring, angle of the edge normal from the radius: 8 × 4
   groups), and the MTF50 of each average is read off (Tukey-windowed LSF, finite-difference
-  response undone); each group's σ² less its profiles' mean `defocus2`. Aligning on each edge's
-  own center is what lets curved and ragged edges, such as dots, work.
+  response undone), divided by the window's gain (below); each group's σ² less its profiles'
+  mean `defocus2`. Aligning on each edge's own center is what lets curved and ragged edges, such
+  as dots, work.
+- **The window's gain** (`mtf.window_gain`). Even scaled, a profile is only so long and the LSF's
+  outer half is tapered, so the slowly falling tails of diffraction are partly cut: that raises
+  the middle frequencies, and an ideal lens's edge reads 0.7 % (λ/NA of 2 px) to 4 % (12 px
+  and more) sharp. The gain is that overreading, from an ideal lens's edge at the working NA
+  over a square pixel, read through the same window and sampling; every group's MTF50 is
+  divided by it. Every lens has at least diffraction's tails, so it never makes a blur read
+  soft; an aberrated lens's heavier tails (0.15–0.3 wave of spherical aberration, 0.2 wave of
+  astigmatism, in a wave-optics simulation) still read 0.2–1.5 % sharp.
 - **Field.** The groups are records (ρ, cos² of the angle to the radius, σ², count). The model is
   the usual σ² = a0 + bρ² + cρ⁴, radial and tangential sharing a0, with no target-stretch term:
   whatever the target does to the blur is part of the measurement. The radial-minus-tangential

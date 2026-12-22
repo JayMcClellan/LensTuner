@@ -59,6 +59,8 @@ but without any Chromatic Aberration results.
 quality levels, but Chromatic Aberration results may read lower than with uncompressed images.
 - **Picture Style** Use the camera's flattest, least sharpened picture style. If any in-camera
 sharpening is used, measurements will be less accurate and may show greatly reduced blur.
+- **Exposure** Expose the target so that its light areas are bright, without saturating any part
+of the image. When comparing optical setups, keep the exposure the same for each of them.
 - **Step Size** About a quarter of the depth of field per frame, or finer for a very sharp lens or
 a small aperture, so that each edge is in focus in at least three frames. The nominal depth of
 field (DOF) is λ/NA², with λ typically 0.55 µm (green). For a camera lens, NA =
@@ -103,11 +105,11 @@ magnification and distortion with a checkerboard, and relative illumination with
 
 **Unknown Focus Steps** Leave `step_um` out of `lenstuner.cfg` for a series whose focus steps
 aren't known, or aren't even: a lens's focus ring, a camera too large to move in small steps, or
-a target that is tilted or hard to see the best focus of. LensTuner then measures each edge at
-its own sharpest frame, as it would from a stacked image, and still follows the frames' shift and
-the lens's change of magnification as the focus turns. The steps should all run one way (which
-way doesn't matter), and be small enough that each edge is sharp in a few frames: a warning says
-when they aren't, because the blur then reads low. As with single images, the aperture (`na`,
+a target that is tilted or hard to see the best focus of. LensTuner then finds each edge's focus
+from its sharpness, frame by frame, and still follows the frames' shift and the lens's change of
+magnification as the focus turns. The steps should all run one way (which way doesn't matter),
+and be small enough that each edge is sharp in a few frames: a warning says when they aren't,
+because the blur then reads low. As with single images, the aperture (`na`,
 `f_number` or `working_f_number`) is required, because the NA can't be measured, and there are no
 axial CA, astigmatism, field curvature or depth of field results. It is also an option for a
 series whose step is known, if you want a simpler report. The command line says "no step given".
@@ -294,8 +296,8 @@ blur there. A fringe much smaller than the blur doesn't show.
 
 Under the table may appear warnings that change how the results read: an NA or
 magnification that couldn't be measured (so the nominal one is used), blur that couldn't be
-measured, too few samples for the focus graphs, and blur that reads sharper than the predicted diffraction
-limit (see [Blur below the diffraction limit](#blur-below-the-diffraction-limit)).
+measured, too few samples for the focus graphs, and blur that reads more than 5% sharper than the
+predicted diffraction limit (see [Blur below the diffraction limit](#blur-below-the-diffraction-limit)).
 
 ### Graphs
 The horizontal scale of each graph represents an image circle diameter, with the center of the image
@@ -310,19 +312,20 @@ graph without data is left out.
 **Blur** The width of the thinnest line the system can resolve at 50% contrast, at best focus. This
 is also known as Resolving Power. A perfect lens gives 0.62 λ/NA, the Rayleigh resolution some
 manufacturers quote, drawn as the Diffraction Limit line at the nominal NA. Each edge is measured in
-luminance (combined red, green, blue) at its sharpest frame, as a focus stacker would select, so it
-is a good estimate of the smallest feature that will be visible with reasonable contrast in a
-focus-stacked image. The graph shows the worse of the two edge directions (around the center and
-toward it).
+luminance (combined red, green, blue) at best focus, from a smooth fit to where all the edges come
+into focus, much as a focus stacker selects each area's sharpest frame. So it is a good estimate of
+the smallest feature that will be visible with reasonable contrast in a focus-stacked image. The
+graph shows the worse of the two edge directions (around the center and toward it).
 
 ![Blur graph](images/MT5X_TTL200.blur.jpg)
 
 #### Blur below the diffraction limit
 The Diffraction Limit line is the blur of a perfect lens with a round, unobstructed aperture of the
 numerical aperture (NA) in use. Real lenses add their own flaws, so the measured blur normally sits
-above the line. A reading below it, which LensTuner reports as "The blur reads sharper than the
-predicted diffraction limit", doesn't mean the lens beats physics. It means one of the numbers
-behind the line, or in the measurement, is probably off. Some possible causes:
+above the line. A reading below it doesn't mean the lens beats physics. It means one of the numbers
+behind the line, or in the measurement, is probably off. A blur measurement is good to a few
+percent at best, so LensTuner reports "The blur reads sharper than the predicted diffraction
+limit" only when the Blur graph's curve falls more than 5% below the line. Some possible causes:
 
 - **The aperture is larger than assumed.** Marked f-numbers are approximate, and a stop at a small
   aperture is a very small hole: a few percent error in its diameter is a few percent in the limit.
@@ -331,11 +334,22 @@ behind the line, or in the measurement, is probably off. Some possible causes:
   working magnification assuming the lens's pupil magnification is 1. A lens with a larger pupil
   magnification has a larger NA than that at high magnification. Giving `na` or
   `working_f_number` directly avoids the assumption.
-- **A wrong `magnification` or `pixel_pitch_um`.** Blur at the subject scales directly with both.
+- **A wrong `magnification` or `pixel_pitch_um`.** Blur at the subject scales directly with both,
+  unless a checkerboard sets the magnification (`grid_square_mm`): then neither matters, only the
+  square's size.
 - **Light of shorter wavelength than assumed.** The limit uses `wavelength_nm` (550 by default);
   bluer light blurs less.
 - **Sharpening or noise reduction** in the camera or software before the images were saved, or a
   contrast curve that isn't undone. Raw files and linear images avoid both.
+- **Demosaicing.** A color camera's sensor sees one color per pixel, and the software that
+  fills in the others can make edges a few percent steeper than the lens made them (in a
+  simulation, a common gradient-corrected method by 5 %, others less, and simple ones blur
+  instead). A monochrome camera avoids it.
+- **Light that doesn't fill the lens.** A small or distant light behind a transparent target
+  lights it from a narrow range of angles, which makes its edges sharper than an evenly lit
+  lens would show them: by about 8 % when the light's cone is as wide as the lens's, and much
+  more when narrower. A diffuser close behind the target, wide enough to fill a cone two or
+  three times the lens's, makes it negligible.
 - **Clipped whites.** A white cut off at the camera's top value makes edges steeper. LensTuner
   warns when many pixels of a series sit at the brightest value; use less light or a shorter
   exposure.
@@ -405,7 +419,21 @@ lenstuner -chart -output=a_vs_b [-title="Lens A vs Lens B"] a.profile.json b.pro
 It's preferable to run this command in an empty directory, with relative paths to any number of lens
 profiles (12 or fewer is recommended). This generates a report comparing the lens profiles, written
 as `a_vs_b.pdf` (using the name given by the `-output` parameter), with each graph also as a PNG
-and a JPG in `charts` beside it (`a_vs_b.blur.png` and so on).
+and a JPG in `charts` beside it (`a_vs_b.blur.png` and so on). The summary table from the
+first page, with the title and legend over it, is there too as `a_vs_b.summary.png` and `.jpg`,
+for posting.
+
+It also writes a `chart.cfg` beside the report that records how the chart was made: the profiles
+in order, the title and the plots. To make the chart again, say after measuring one of the lenses
+again, or to change the title, edit `chart.cfg` if you like and run, in that folder:
+
+```
+lenstuner -chart
+```
+
+(or `lenstuner -chart folder` from elsewhere). The `chart.cfg` is the only record, so give each
+comparison a folder of its own. A chart made again from the command line, with file names,
+replaces it.
 
 The comparison table and charts are the same as for a single-lens report, except that in some cases
 they may have multiple vertical scales e.g. when comparing lenses with different

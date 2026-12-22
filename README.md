@@ -115,6 +115,8 @@ lenstuner -chart -output=a_vs_b ../a.profile.json ../b.profile.json
 ```
 
 `-output` names the output files, and is followed by any number of paths to measured profiles.
+The command is saved in a `chart.cfg` beside the report; run `lenstuner -chart` in that folder to
+make the report again.
 
 **6. Correct images.** To process images to compensate for measured blur, lateral CA and light falloff, use the `-correct` argument:
 

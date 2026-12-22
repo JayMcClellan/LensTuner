@@ -52,6 +52,8 @@ CELL = 16                    # px of a level: the sharpness table's cells
 REGISTER_CELLS = 2.0        # frames moving by more than this many cells are registered (`survey`)
 MAX_COLUMNS = 256            # the table's columns at most: longer series merge frames
 STRONG_CELL = 0.25           # a cell's strongest edge this share of the 99th percentile: strong
+FRAME_EDGE_REL = 0.3         # a cell's width in a frame counts where its edge is this share of its
+#                              best in any frame (else it is noise, far from focus)
 WEAK_CELL = 0.1              # ... and this share at least, to give sites
 MIN_STRONG_CELLS = 30        # a level needs this many strong cells to be chosen
 MAX_LEVEL_B = 4.0            # the working level: the finest with b no more than this (px)
@@ -76,6 +78,8 @@ RESERVE_BYTES = 1 << 30      # memory left free for everything else
 PASS1_BYTES_PER_PIXEL = 48   # a frame's working memory in pass 1, about
 PASS2_BYTES_PER_PIXEL = 24   # ... and in pass 2
 CHUNK = 4096                 # sites analyzed at a time
+SURFACE_SITES = 50           # a focus surface needs this many edges' focus (`_focus_surface`)
+SURFACE_REJECT = 3.0         # ... and leaves out those this many robust sigmas from it
 RIDGE_NOISE = 2.0            # an edge point's fine gradient at least this many times the noise
 COMPARE_FRAMES = 4           # frames compared with the ones before them per job
 PASS1 = "pass1"
@@ -413,35 +417,45 @@ def _cell_index(x, y, grid: tuple[int, int], f: int) -> np.ndarray:
 def _columns(folder: Path, n: int, register: tuple | None = None):
     """Per level, the sharpness table (columns, cells): each column the narrowest strong width
     over its frames (frames merged when there are more than MAX_COLUMNS), and the cells'
-    strongest strength over all frames; and frames per column. With `register` (the frames'
-    motion, and the frame's width and height) each frame's cells are moved to where they are in
-    the reference frame first, so that a cell is the same part of the target in every frame:
-    where the frames move by more than a cell, the unregistered cells see an edge in too few
-    frames."""
+    strongest strength over all frames; and frames per column. A cell's width in a frame counts
+    only where its edge there is at least FRAME_EDGE_REL of its strongest edge in any frame: a
+    frame far from a cell's focus has no edge there, only noise, whose ridges are narrow and
+    would otherwise be taken for the sharpest edges. With `register` (the frames' motion, and
+    the frame's width and height) each frame's cells are moved to where they are in the
+    reference frame first, so that a cell is the same part of the target in every frame: where
+    the frames move by more than a cell, the unregistered cells see an edge in too few frames."""
     per = max(1, math.ceil(n / MAX_COLUMNS))
     ncol = math.ceil(n / per)
     s2: dict[int, np.ndarray] = {}
     pa: dict[int, np.ndarray] = {}
     grid: dict[int, tuple[int, int]] = {}
-    for k in range(n):
-        with np.load(folder / f"{k:06d}.npz") as z:
-            for f in LEVELS:
-                cs = z[f"cs{f}"].astype(np.float32)
-                cp = z[f"cp{f}"]
-                if f not in s2:
-                    s2[f] = np.full((ncol, len(cs)), np.nan, np.float32)
-                    pa[f] = np.zeros(len(cs), np.float32)
-                    gw, gh = (int(v) for v in z[f"g{f}"])
-                    grid[f] = (gw, gh)
-                col = k // per
-                if register is None:
-                    s2[f][col] = np.fmin(s2[f][col], cs)
-                    pa[f] = np.maximum(pa[f], cp)
-                    continue
-                to = _reference_cells(grid[f], f, register[0][k], register[1], register[2])
-                inside = to >= 0
-                np.fmin.at(s2[f][col], to[inside], cs[inside])
-                np.maximum.at(pa[f], to[inside], cp[inside])
+    for strongest in (True, False):          # the cells' strongest edges first, then the widths
+        for k in range(n):
+            with np.load(folder / f"{k:06d}.npz") as z:
+                for f in LEVELS:
+                    cs = z[f"cs{f}"].astype(np.float32)
+                    cp = z[f"cp{f}"]
+                    if f not in s2:
+                        s2[f] = np.full((ncol, len(cs)), np.nan, np.float32)
+                        pa[f] = np.zeros(len(cs), np.float32)
+                        gw, gh = (int(v) for v in z[f"g{f}"])
+                        grid[f] = (gw, gh)
+                    col = k // per
+                    if register is None:
+                        if strongest:
+                            pa[f] = np.maximum(pa[f], cp)
+                        else:
+                            s2[f][col] = np.fmin(s2[f][col], np.where(
+                                cp >= FRAME_EDGE_REL * pa[f], cs, np.nan))
+                        continue
+                    to = _reference_cells(grid[f], f, register[0][k], register[1], register[2])
+                    inside = to >= 0
+                    if strongest:
+                        np.maximum.at(pa[f], to[inside], cp[inside])
+                    else:
+                        keep = inside.copy()
+                        keep[inside] = cp[inside] >= FRAME_EDGE_REL * pa[f][to[inside]]
+                        np.fmin.at(s2[f][col], to[keep], cs[keep])
     return s2, pa, grid, per
 
 
@@ -880,14 +894,27 @@ def analyze(frames_folder: Path, sv: Survey, sites: Sites, name: str, scale: tup
     good_c = fit_f[rec, :, 4] <= FIT_RMS * relax_c[None, :]
     shift_r = np.where(good_c[:, 0] & good_c[:, 1], shift[:, 0], np.nan).astype(np.float32)
     shift_b = np.where(good_c[:, 2] & good_c[:, 1], shift[:, 2], np.nan).astype(np.float32)
-    profiles = _profiles(strips, sites, focus_slot[rec], fits, weights, f, grid)
-    con = gstep[rec].astype(np.float32)
-    flat = (fit_f[rec, 1, 4] * np.abs(gstep[rec])).astype(np.float32)
+    # The MTF profiles are taken on the series' focus surface, not at each edge's own focus: a
+    # stack takes each place from one depth, and an edge at its own focus would leave out the
+    # blur astigmatism gives the other way (`_focus_surface`)
+    pslot, on_surface = focus_slot[rec], np.ones(len(rec), bool)
+    surface = _focus_surface(xs, ys, v[:, 3], valid, w, h) if n > 1 else None
+    if surface is not None:
+        at, gap = _slots_at(sites, surface[0](xs, ys))
+        on_surface = np.isfinite(gap[rec])
+        pslot = np.where(on_surface, at[rec], focus_slot[rec])
+        defocus2 = np.where(on_surface, rate * np.nan_to_num(gap[rec]) ** 2, 0.0)
+    fit_p = fits[pslot]
+    pstep = np.nansum(weights[None, :] * (fit_p[:, :, 3] - fit_p[:, :, 2]), 1)
+    profiles = _profiles(strips, sites, pslot, fits, weights, f, grid)
+    con = pstep.astype(np.float32)
+    flat = (fit_p[:, 1, 4] * np.abs(pstep)).astype(np.float32)
     res = series.SeriesResult(
         name, n, w, h, xs[rec].astype(np.float32), ys[rec].astype(np.float32),
         sites.nx[rec], sites.ny[rec], s2_full.astype(np.float32), shift_r, shift_b,
         profiles.astype(np.float16),
-        mtf.clean(con, flat, np.zeros(len(rec), np.float32), relax) & ~blown_up(profiles),
+        mtf.clean(con, flat, np.zeros(len(rec), np.float32), relax) & ~blown_up(profiles)
+        & on_surface,
         defocus2.astype(np.float32), None, at_ends, rate, off_focus, sp,
         na_fit[0] if na_fit else None, float(sites.half * f), grid[1], float(sv.w_frames))
     if n > 1:
@@ -904,10 +931,66 @@ def analyze(frames_folder: Path, sv: Survey, sites: Sites, name: str, scale: tup
              f"{max(align.reach(m, w, h) for m in sv.motion):.2f} px ({sv.kept} of {sv.tried} "
              f"comparisons kept)",
              f"  {name}: {ns} sites, {len(rec)} edges at focus"]
+    if surface is not None:
+        lines.append(f"  {name}: blur profiles on the focus surface, which the edges' own focus "
+                     f"scatters about by {surface[1] / dof:.2f} depths of field (rms), "
+                     f"{int(on_surface.sum())} of {len(rec)} edges reaching it")
     if n > 1 and sv.w_frames < 1.5:
         lines.append(f"  {name}: the step is coarse: about {sv.w_frames:.1f} frames across the "
                      "edges' focus; a finer step would measure focus better")
     return res, lines
+
+
+def _focus_surface(xs, ys, z, use, w, h):
+    """The series' focus surface, frames: a tilted plane plus rho^2 and rho^4 about the frame's
+    center (rho over the half diagonal), fitted to the focus of the edges `use` and again
+    without those SURFACE_REJECT robust sigmas from it. A target is flat or nearly, so its
+    edges' focus differs from the surface only by noise, the lens's field curvature (which the
+    surface follows) and its astigmatism (the surface goes between the two). Returns (the
+    surface as a function of x, y px; the edges' rms about it, frames), or None with fewer
+    than SURFACE_SITES."""
+    m = use & np.isfinite(z)
+    if m.sum() < SURFACE_SITES:
+        return None
+    cx, cy, r = (w - 1) / 2, (h - 1) / 2, math.hypot(w / 2, h / 2)
+
+    def basis(x, y):
+        u, t = (np.asarray(x, float) - cx) / r, (np.asarray(y, float) - cy) / r
+        q = u * u + t * t
+        return np.c_[np.ones_like(u), u, t, q, q * q]
+
+    a, zz = basis(xs[m], ys[m]), z[m].astype(np.float64)
+    keep = np.ones(len(zz), bool)
+    for _ in range(2):
+        coef = np.linalg.lstsq(a[keep], zz[keep], rcond=None)[0]
+        res = zz - a @ coef
+        scale = 1.4826 * float(np.median(np.abs(res[keep] - np.median(res[keep]))))
+        keep = np.abs(res) <= SURFACE_REJECT * max(scale, 1e-6)
+    coef = np.linalg.lstsq(a[keep], zz[keep], rcond=None)[0]
+    rms = float(np.sqrt(np.mean((zz[keep] - a[keep] @ coef) ** 2)))
+    return (lambda x, y: basis(x, y) @ coef), rms
+
+
+def _slots_at(sites: Sites, z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Per site, its strip nearest frame z (its surface's depth there) and how far that strip's
+    frame is from it, frames; nan where z lies outside the site's strips (by more than half
+    their stride)."""
+    ns = len(sites.x)
+    d = np.abs(sites.frame - z[sites.site])
+    order = np.lexsort((d, sites.site))
+    first = np.ones(len(order), bool)
+    first[1:] = sites.site[order][1:] != sites.site[order][:-1]
+    at = np.zeros(ns, int)
+    gap = np.full(ns, np.nan)
+    at[sites.site[order[first]]] = order[first]
+    gap[sites.site[order[first]]] = d[order[first]]
+    lo = np.full(ns, np.inf)
+    hi = np.full(ns, -np.inf)
+    np.minimum.at(lo, sites.site, sites.frame)
+    np.maximum.at(hi, sites.site, sites.frame)
+    inside = (z >= lo - sites.stride / 2) & (z <= hi + sites.stride / 2)
+    gap[~inside] = np.nan
+    return at, gap
 
 
 NA_ROUNDS = 4                # the NA and the soft edges it leaves out, worked out in turn
