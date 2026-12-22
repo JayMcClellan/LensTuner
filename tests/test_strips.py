@@ -269,3 +269,32 @@ def test_the_clean_limits_grow_only_for_series_whose_best_edges_fit_poorly():
     assert strips.fit_relax(soft) == pytest.approx(np.percentile(soft, 10) / strips.SHARP_RMS)
     assert strips.fit_relax(np.full(5, 0.5)) == 1.0           # too few to judge
     assert strips.fit_relax(np.full(100, np.nan)) == 1.0
+
+
+def test_the_focus_surface_is_a_stiff_fit_that_outliers_dont_move():
+    """A tilted, curved focus (plane + rho^2 + rho^4) with noise and a few far edges (dust, a
+    stray edge): the surface follows the shape and leaves the far ones out."""
+    rng = np.random.default_rng(3)
+    w, h, n = 800, 500, 4000
+    xs, ys = rng.uniform(0, w, n), rng.uniform(0, h, n)
+    r = math.hypot(w / 2, h / 2)
+    u, t = (xs - (w - 1) / 2) / r, (ys - (h - 1) / 2) / r
+    q = u * u + t * t
+    truth = 20 + 3 * u - 2 * t + 4 * q - 1.5 * q * q
+    z = truth + rng.normal(0, 0.3, n)
+    z[:80] += 25                                         # far from the surface
+    surface, rms = strips._focus_surface(xs, ys, z, np.ones(n, bool), w, h)
+    assert np.abs(surface(xs, ys) - truth).max() < 0.1
+    assert rms == pytest.approx(0.3, rel=0.15)
+    assert strips._focus_surface(xs[:10], ys[:10], z[:10], np.ones(10, bool), w, h) is None
+
+
+def test_a_site_takes_its_strip_nearest_the_surface_or_none_beyond_its_strips():
+    sites = strips.Sites(np.zeros(2), np.zeros(2), np.ones(2, np.float32), np.zeros(2, np.float32),
+                         np.zeros(2, np.float32), np.ones(2, np.float32), np.array([0, 4]),
+                         np.array([4, 4]), np.array([0, 0, 0, 0, 1, 1, 1, 1]),
+                         np.array([10, 11, 12, 13, 10, 11, 12, 13], np.int32),
+                         np.zeros((8, 2)), 8, 1)
+    at, gap = strips._slots_at(sites, np.array([11.3, 20.0]))
+    assert at[0] == 1 and gap[0] == pytest.approx(0.3)
+    assert np.isnan(gap[1])                              # the surface misses its strips

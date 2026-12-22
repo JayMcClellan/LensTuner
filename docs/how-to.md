@@ -59,6 +59,8 @@ but without any Chromatic Aberration results.
 quality levels, but Chromatic Aberration results may read lower than with uncompressed images.
 - **Picture Style** Use the camera's flattest, least sharpened picture style. If any in-camera
 sharpening is used, measurements will be less accurate and may show greatly reduced blur.
+- **Exposure** Expose the target so that its light areas are bright, without saturating any part
+of the image. When comparing optical setups, keep the exposure the same for each of them.
 - **Step Size** About a quarter of the depth of field per frame, or finer for a very sharp lens or
 a small aperture, so that each edge is in focus in at least three frames. The nominal depth of
 field (DOF) is λ/NA², with λ typically 0.55 µm (green). For a camera lens, NA =

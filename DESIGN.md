@@ -358,7 +358,7 @@ at other distances, between the middle ones'. Kept as one file (`strips.npy`, ha
   focus, where each color's fit is good.
 - **Edge profile for MTF50:** the sampled brightness across an edge, not an MTF curve. Many
   profiles are pooled to measure MTF50 and the blur plotted on the chart. In the strip nearest
-  gray's focus, each color's pixels are binned by their distance from that color's own center
+  the series' focus surface (below), each color's pixels are binned by their distance from that color's own center
   (so lateral CA, which is easily corrected, doesn't count), scaled 0 to 1 between its own
   levels, times its share of gray's rise, and averaged in 193 bins out to ±24 px (0.25 px
   apart), or for soft edges out to ±10 × their blur scale b, as far as the lens's slowly falling
@@ -367,7 +367,20 @@ at other distances, between the middle ones'. Kept as one file (`strips.npy`, ha
   color per bin, and the bins a color leaves empty are filled once many profiles are pooled
   (`mtf.fit_profiles`), where the three are added. A profile with any sample beyond 1.5 of its
   rise isn't clean: its levels nearly met, and scaling between them blew it up. Each carries the
-  blur it has from being up to half a frame from focus, g (v − k)², which the MTF50 fit takes off.
+  blur it has from its strip's frame being up to half a frame from the surface, r (z − k)², r the
+  series' median growth of σ² per frame², which the MTF50 fit takes off.
+- **The focus surface** (`_focus_surface`): a tilted plane plus ρ² and ρ⁴ about the frame's
+  center, fitted to the valid edges' gray focus and again without those over 3 robust sigmas
+  from it; five terms, so it is stiff. A target is flat or nearly, so the edges' own focus
+  differs from it only by noise, the lens's field curvature (which the surface follows) and
+  its astigmatism (the surface lies between the two foci). The blur profiles are taken on it,
+  as a stack takes each place from one depth: an edge at its own focus would leave out the
+  blur astigmatism gives across it, and noise in its own focus would take it a little off
+  the true one. Every edge at a place then reads the same blur spot along its own normal,
+  which is what the field model's radial and tangential split assumes. An edge whose strips
+  don't reach the surface gives no profile. The console says how far the edges' own focus
+  scatters about it. (The core blur, the lateral CA and the focus samples stay at each
+  edge's own focus.)
 - **Each color's focus** is its own parabola's v, at the same edge as gray's, so what is common to
   the three (tilt, focus travel, the target's shape) cancels in axial color. The focus samples
   for the field curvature leave out sites within 8 b of an edge at more than 30° to theirs: at a
