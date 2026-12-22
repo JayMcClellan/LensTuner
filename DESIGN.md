@@ -75,10 +75,11 @@ I/O).
   read too (`settings.find_series`), and its strips stay where they were.
   The series of one measurement are pooled, so they share all the settings. `step_um` isn't
   needed when every one is a single image, and a series may leave it out too (steps unknown or
-  uneven): each edge is measured at its sharpest frame, with the alignment's scale free, and
-  with no NA from the blur growth and no focus graphs (a command line note; a warning in the
-  report when the edges are in focus for under a frame, which reads the blur low). Neither
-  single images nor such series can measure the NA, so they need it given.
+  uneven): focus is followed by frame, not by distance (the focus surface too), with the
+  alignment's scale free, and with no NA from the blur growth and no focus graphs (a command
+  line note; a warning in the report when the edges are in focus for under a frame, which reads
+  the blur low). Neither single images nor such series can measure the NA, so they need it
+  given.
 - Every value is checked (type, range, one of each group, unknown keys); an error names the file
   and the setting. The profile records the settings it was measured with (`settings`).
 - The sensor width the profile stores (`measured_on.sensor_mm`, the default for `-correct`) is

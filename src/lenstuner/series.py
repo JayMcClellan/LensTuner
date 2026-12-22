@@ -48,7 +48,7 @@ class SeriesResult:
     profiles: np.ndarray         # (n, len(mtf.T)) float16, gray across the edge, 0 to 1; or
     #                              per color (n, 3, len(mtf.T)) (`mtf.EdgeProfiles`)
     profile_ok: np.ndarray       # the clean profiles (`mtf.clean`)
-    defocus2: np.ndarray         # sigma^2 (px^2) from the edge's sharpest frame being off focus
+    defocus2: np.ndarray         # sigma^2 (px^2) from the profile's frame being off the surface
     focus: dict | None = None    # per-color focus samples for `curvature.fit`, in frames
     at_ends: float = 0.0         # share of the edges sharpest in the first or last frame
     blur_per_frame2: float = 0.0     # how fast sigma^2 grows with focus: px^2 per frame^2

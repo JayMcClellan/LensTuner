@@ -105,11 +105,11 @@ magnification and distortion with a checkerboard, and relative illumination with
 
 **Unknown Focus Steps** Leave `step_um` out of `lenstuner.cfg` for a series whose focus steps
 aren't known, or aren't even: a lens's focus ring, a camera too large to move in small steps, or
-a target that is tilted or hard to see the best focus of. LensTuner then measures each edge at
-its own sharpest frame, as it would from a stacked image, and still follows the frames' shift and
-the lens's change of magnification as the focus turns. The steps should all run one way (which
-way doesn't matter), and be small enough that each edge is sharp in a few frames: a warning says
-when they aren't, because the blur then reads low. As with single images, the aperture (`na`,
+a target that is tilted or hard to see the best focus of. LensTuner then finds each edge's focus
+from its sharpness, frame by frame, and still follows the frames' shift and the lens's change of
+magnification as the focus turns. The steps should all run one way (which way doesn't matter),
+and be small enough that each edge is sharp in a few frames: a warning says when they aren't,
+because the blur then reads low. As with single images, the aperture (`na`,
 `f_number` or `working_f_number`) is required, because the NA can't be measured, and there are no
 axial CA, astigmatism, field curvature or depth of field results. It is also an option for a
 series whose step is known, if you want a simpler report. The command line says "no step given".
@@ -296,8 +296,8 @@ blur there. A fringe much smaller than the blur doesn't show.
 
 Under the table may appear warnings that change how the results read: an NA or
 magnification that couldn't be measured (so the nominal one is used), blur that couldn't be
-measured, too few samples for the focus graphs, and blur that reads sharper than the predicted diffraction
-limit (see [Blur below the diffraction limit](#blur-below-the-diffraction-limit)).
+measured, too few samples for the focus graphs, and blur that reads more than 5% sharper than the
+predicted diffraction limit (see [Blur below the diffraction limit](#blur-below-the-diffraction-limit)).
 
 ### Graphs
 The horizontal scale of each graph represents an image circle diameter, with the center of the image
@@ -312,19 +312,20 @@ graph without data is left out.
 **Blur** The width of the thinnest line the system can resolve at 50% contrast, at best focus. This
 is also known as Resolving Power. A perfect lens gives 0.62 λ/NA, the Rayleigh resolution some
 manufacturers quote, drawn as the Diffraction Limit line at the nominal NA. Each edge is measured in
-luminance (combined red, green, blue) at its sharpest frame, as a focus stacker would select, so it
-is a good estimate of the smallest feature that will be visible with reasonable contrast in a
-focus-stacked image. The graph shows the worse of the two edge directions (around the center and
-toward it).
+luminance (combined red, green, blue) at best focus, from a smooth fit to where all the edges come
+into focus, much as a focus stacker selects each area's sharpest frame. So it is a good estimate of
+the smallest feature that will be visible with reasonable contrast in a focus-stacked image. The
+graph shows the worse of the two edge directions (around the center and toward it).
 
 ![Blur graph](images/MT5X_TTL200.blur.jpg)
 
 #### Blur below the diffraction limit
 The Diffraction Limit line is the blur of a perfect lens with a round, unobstructed aperture of the
 numerical aperture (NA) in use. Real lenses add their own flaws, so the measured blur normally sits
-above the line. A reading below it, which LensTuner reports as "The blur reads sharper than the
-predicted diffraction limit", doesn't mean the lens beats physics. It means one of the numbers
-behind the line, or in the measurement, is probably off. Some possible causes:
+above the line. A reading below it doesn't mean the lens beats physics. It means one of the numbers
+behind the line, or in the measurement, is probably off. A blur measurement is good to a few
+percent at best, so LensTuner reports "The blur reads sharper than the predicted diffraction
+limit" only when the Blur graph's curve falls more than 5% below the line. Some possible causes:
 
 - **The aperture is larger than assumed.** Marked f-numbers are approximate, and a stop at a small
   aperture is a very small hole: a few percent error in its diameter is a few percent in the limit.
