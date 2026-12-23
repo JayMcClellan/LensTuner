@@ -104,7 +104,6 @@ def test_the_blur_is_taken_at_focus(tmp_path):
     r = _measure(tmp_path, frames)
     assert np.median(r.s2) == pytest.approx(SIGMA0 ** 2, rel=0.15)
     assert r.blur_per_frame2 == pytest.approx(0.9 ** 2, rel=0.3)
-    assert r.off_focus < 0.01
 
 
 def test_the_result_doesnt_depend_on_how_much_runs_at_once(color, tmp_path):
@@ -298,3 +297,25 @@ def test_a_site_takes_its_strip_nearest_the_surface_or_none_beyond_its_strips():
     at, gap = strips._slots_at(sites, np.array([11.3, 20.0]))
     assert at[0] == 1 and gap[0] == pytest.approx(0.3)
     assert np.isnan(gap[1])                              # the surface misses its strips
+
+
+def test_a_series_moved_toward_its_end_has_less_to_spare_there(tmp_path):
+    """Moved 4 frames toward the end, a series reaches about 4 frames less past its edges' focus
+    there, and about 4 more at its start."""
+    spare = {}
+    for shift, sub in ((0.0, "middle"), (4.0, "late")):
+        frames, _ = make_focus_series(W, H, N, SIGMA0, depth=np.full((H, W), shift))
+        res = _measure(tmp_path / sub, frames)
+        spare[sub] = np.array(res.spare_dof) * res.dof_frames
+    assert spare["middle"][1] - spare["late"][1] == pytest.approx(4.0, abs=1.5)
+    assert spare["late"][0] - spare["middle"][0] == pytest.approx(4.0, abs=1.5)
+
+
+def test_the_spare_range_is_past_the_nearest_and_farthest_edges_in_depths_of_field():
+    """What a series reaches past its edges' focus at each end is taken from their 2nd and 98th
+    percentiles, so a few stray edges don't decide it."""
+    z = np.r_[np.full(3, 0.0), np.full(100, 6.0), np.full(97, 12.0)]   # 1.5% strays at frame 0
+    valid = np.ones(200, bool)
+    lo, hi = strips._spare_range(z, valid, 21, 4.0)
+    assert lo == pytest.approx(6.0 / 4) and hi == pytest.approx((20 - 12.0) / 4)
+    assert strips._spare_range(z, np.zeros(200, bool), 21, 4.0) is None

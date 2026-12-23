@@ -79,3 +79,19 @@ def test_a_raw_file_is_corrected_into_a_tiff(tmp_path):
                  str(tmp_path / "a.dng")]) == 0
     planes, kind = io.read_rgb(tmp_path / "a.ca.tif")       # 16-bit linear, as developed
     assert kind == "uint16" and planes[0].shape == (64, 96)
+
+
+def test_near_top_is_read_against_the_sensors_own_levels(tmp_path):
+    """The share of photosites at or above 90 % of the way from black to white: none for the
+    gentle scene (at most 0.7 of white), a known share when a patch reaches 0.95, counted with a
+    black level above zero too."""
+    scene = _scene()
+    _dng(tmp_path / "low.dng", scene)
+    assert raw.near_top(tmp_path / "low.dng", 0.9) == 0.0
+    hot = scene.copy()
+    hot[:16, :24] = 0.95                                     # a sixteenth of the frame
+    _dng(tmp_path / "hot.dng", hot)
+    assert raw.near_top(tmp_path / "hot.dng", 0.9) == pytest.approx(1 / 16, abs=0.005)
+    cfa = dng.mosaic(np.rint(1000 + hot * 15000).astype(np.uint16))
+    dng.write(tmp_path / "black.dng", cfa, black=1000, white=16000)
+    assert raw.near_top(tmp_path / "black.dng", 0.9) == pytest.approx(1 / 16, abs=0.005)

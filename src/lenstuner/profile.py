@@ -1,4 +1,4 @@
-"""The lens profile (`lenstuner-profile/2`, JSON): lateral CA models, the blur field and the
+"""The lens profile (`lenstuner-profile/3`, JSON): lateral CA models, the blur field and the
 numbers the chart needs.
 
 On disk everything is in real units on the sensor: shifts and blur widths in um, radii in mm, as
@@ -20,7 +20,7 @@ import numpy as np
 
 from lenstuner import __version__
 
-FORMAT = "lenstuner-profile/2"
+FORMAT = "lenstuner-profile/3"
 MAX_SIGMA_FACTOR = 5.0   # X: correction never assumes more blur than X times diffraction (at the
 #                          working NA)
 
@@ -124,7 +124,7 @@ class Profile:
     #: blur by the MTF50 rule, the whole system: what the chart shows; None: too few clean edge
     #: profiles to measure it
     mtf50: BlurField | None
-    chart_bins: list[tuple[float, float, float]] = field(default_factory=list)   # rho, sigma R, T
+    chart_bins: list[tuple[float, float]] = field(default_factory=list)   # rho, sigma (all edges)
     label: str = ""            # what the user called it (-name); the chart's legend uses it
     ca_bins: list[tuple[float, float, float]] = field(default_factory=list)   # rho, R, B px
     #: Best focus across the frame (field curvature, axial CA, astigmatism), as stored: radii in
@@ -201,8 +201,7 @@ class Profile:
             },
             **({"blur": blur_dict(self.blur)} if self.blur is not None else {}),
             **({"mtf50": blur_dict(self.mtf50)} if self.mtf50 is not None else {}),
-            "chart": {"blur_bins": [[r * radius, sr * p, st * p]
-                                    for r, sr, st in self.chart_bins],
+            "chart": {"blur_bins": [[r * radius, s * p] for r, s in self.chart_bins],
                       "ca_bins": [[r * radius, sr * p, sb * p] for r, sr, sb in self.ca_bins],
                       **({"ca_max_radius_mm": self.ca_rho_max * radius}
                          if self.ca_rho_max > 0 else {})},
@@ -272,8 +271,7 @@ class Profile:
                         for ch, c in ca.items()},
             blur=field_of(d.get("blur")),
             mtf50=field_of(d.get("mtf50")),
-            chart_bins=[(float(r) / half, float(sr) / p, float(st) / p)
-                        for r, sr, st in d["chart"]["blur_bins"]],
+            chart_bins=[(float(r) / half, float(s) / p) for r, s in d["chart"]["blur_bins"]],
             ca_bins=[(float(r) / half, float(sr) / p, float(sb) / p)
                      for r, sr, sb in d["chart"]["ca_bins"]],
             focus=d.get("focus") or None,

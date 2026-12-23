@@ -60,11 +60,12 @@ def test_a_grid_of_dots_reads_its_gaussian_blur(sigma, tmp_path):
             assert s == pytest.approx(sigma, rel=0.06)
 
 
-@pytest.mark.parametrize("tilt", [5, 45])
+@pytest.mark.parametrize("tilt", [0.5, 5, 45])
 def test_a_checkerboard_reads_its_blur_with_no_split_between_radial_and_tangential(tilt,
                                                                                     tmp_path):
     """Only edges at 45 degrees to the radius over much of the frame: nothing tells radial blur
-    from tangential, and the answer must not run away."""
+    from tangential, and the answer must not run away. Every ring still gets its dot, the true
+    blur, at any angle of the board."""
     ss, sigma, side = 3, 1.8, 330
     yy, xx = np.mgrid[0:H * ss, 0:W * ss].astype(np.float32) / ss
     a = np.radians(tilt)
@@ -74,17 +75,19 @@ def test_a_checkerboard_reads_its_blur_with_no_split_between_radial_and_tangenti
     img = cv2.resize(0.05 + 0.9 * board, (W, H), interpolation=cv2.INTER_AREA)
     img = cv2.GaussianBlur(img, (0, 0), sigma)
     img += np.random.default_rng(3).normal(0, 0.0005, img.shape).astype(np.float32)
-    field, _, _ = _mtf50(img, tmp_path)
+    field, dots, _ = _mtf50(img, tmp_path)
     assert field.fit_ok
     for rho in (0.0, 0.5, 0.9):
         for s in field.sigmas_unclamped(rho):
             assert s == pytest.approx(sigma, rel=0.1)
+    assert len(dots) >= 8                                    # the center's and every ring's
+    assert all(s == pytest.approx(sigma, rel=0.05) for _, s in dots)
 
 
 def test_when_all_edges_are_diagonal_radial_and_tangential_come_out_equal():
     rho = np.linspace(0.1, 0.9, 12)
     s2 = 4 + 3 * rho**2
-    field, _ = mtf.fit_records(rho, np.full(12, 0.5), s2, OPTICS, 1, 4)
+    field = mtf.fit_records(rho, np.full(12, 0.5), s2, OPTICS)
     assert field.sigma2_radial_px2 == pytest.approx(field.sigma2_tangential_px2)
     assert field.sigma2_radial_px2[0] == pytest.approx(4, rel=0.05)
 
@@ -93,17 +96,16 @@ def test_when_directions_are_known_radial_and_tangential_are_separated():
     rho = np.tile(np.linspace(0.1, 0.9, 20), 2)
     c2 = np.r_[np.ones(20), np.zeros(20)]
     s2 = np.r_[4 + 6 * rho[:20] ** 2, 4 + 1 * rho[20:] ** 2]
-    field, dots = mtf.fit_records(rho, c2, s2, OPTICS, 1, 4)
+    field = mtf.fit_records(rho, c2, s2, OPTICS)
     sr, st = field.sigmas_unclamped(0.8)
     assert sr == pytest.approx(math.sqrt(4 + 6 * 0.64), rel=0.08)
     assert st == pytest.approx(math.sqrt(4 + 0.64), rel=0.08)
-    assert dots[-1][1] > dots[-1][2]
 
 
 def test_with_few_groups_there_is_no_radial_tangential_split():
     rho = np.linspace(0.1, 0.9, 10)
     c2 = np.r_[np.ones(5), np.zeros(5)]
-    field, _ = mtf.fit_records(rho, c2, 4 + 5 * rho**2, OPTICS, 1, 4)
+    field = mtf.fit_records(rho, c2, 4 + 5 * rho**2, OPTICS)
     assert field.sigma2_radial_px2 == field.sigma2_tangential_px2
 
 
@@ -115,21 +117,47 @@ def test_too_few_edges_leave_a_diffraction_only_field():
     assert field.diffraction_sigma_px == pytest.approx(mtf.diffraction_sigma_px(OPTICS))
 
 
-def test_a_ring_that_cant_tell_the_directions_apart_gives_no_dot():
-    """Its average of the two would understate the worse, which the chart shows."""
-    rho, c2, s2 = [], [], []
-    for k in range(8):
-        r = (k + 0.5) / 8 * 0.9
-        dirs = (0.45, 0.55) if k == 3 else (0.0, 0.3, 0.7, 1.0)       # ring 3: only at 45 deg
-        for c in dirs:
-            rho.append(r)
-            c2.append(c)
-            s2.append(2.0 + (1.0 + 2.0 * c) * r * r)                    # worse along the radius
-    field, dots = mtf.fit_records(np.array(rho), np.array(c2), np.array(s2), OPTICS, 0, 8,
-                                  np.full(len(rho), 100.0))
-    assert len(dots) >= 6                     # (the outermost ring sits on the fit's rho_max)
-    assert all(abs(d[0] - 3.5 / 8 * 0.9) > 0.01 for d in dots)
-    assert all(d[1] >= d[2] for d in dots)                                # the split is there
+def _pooled_sigma(sigmas):
+    """The MTF50 sigma of Gaussian edges of `sigmas` averaged with equal weight: where their mean
+    MTF falls to 0.5."""
+    from scipy.optimize import brentq
+
+    f = brentq(lambda f: np.mean([math.exp(-2 * (math.pi * s * f) ** 2) for s in sigmas]) - 0.5,
+               1e-6, 1.0)
+    return mtf.SIGMA_PER_F50 / f
+
+
+def _ring_profiles(c2, sigma, n, seed=0):
+    """`n` edge profiles at random places in the middle ring band (rho 0.4 to 0.6), each facing
+    by `c2` with blur `sigma` (either may be per profile)."""
+    rng = np.random.default_rng(seed)
+    a = rng.uniform(0, 2 * math.pi, n)
+    r = rng.uniform(0.4, 0.6, n) * np.hypot((W - 1) / 2, (H - 1) / 2)
+    x, y = (W - 1) / 2 + r * np.cos(a), (H - 1) / 2 + r * np.sin(a)
+    return _erf_profiles(x, y, np.broadcast_to(c2, (n,)).astype(float),
+                         np.broadcast_to(sigma, (n,)).astype(float), seed)
+
+
+@pytest.mark.parametrize("c2", [1.0, 0.5, 0.0])
+def test_a_ring_whose_edges_all_face_one_way_still_gets_a_dot_of_their_blur(c2):
+    """Along the radius, across it, or all at 45 degrees to it: the ring's dot is its edges' own
+    blur, whatever way they face."""
+    s = _ring_profiles(c2, 1.8, 3000)
+    dots = mtf.ring_dots([s], np.array([0.4, 0.6]), s.profiles.shape[1:], s.step, 1.0)
+    assert len(dots) == 1 and dots[0][1] == pytest.approx(1.8, rel=0.02)
+
+
+@pytest.mark.parametrize("radial_share", [0.5, 0.9])
+def test_a_rings_dot_averages_its_directions_with_equal_weight(radial_share):
+    """Edges along the radius blurred 1.5 px, across it 2.5 px: the dot is the two averaged
+    (their mean MTF's 50 % point, between them), however many of each there are."""
+    n = 6000
+    k = int(n * radial_share)
+    s = _ring_profiles(np.r_[np.ones(k), np.zeros(n - k)], np.r_[np.full(k, 1.5),
+                                                                  np.full(n - k, 2.5)], n)
+    dots = mtf.ring_dots([s], np.array([0.4, 0.6]), s.profiles.shape[1:], s.step, 1.0)
+    assert dots[0][1] == pytest.approx(_pooled_sigma([1.5, 2.5]), rel=0.03)
+    assert 1.5 < dots[0][1] < 2.5
 
 
 def _erf_profiles(x, y, c2, sigma, seed=0):
@@ -166,20 +194,25 @@ def test_the_blur_map_reads_each_places_own_blur():
     assert np.isnan(s2[:, cx > 1450]).all() and (near[:, cx < 1200] > 100).all()
 
 
-def test_the_blur_map_shows_the_worse_direction_where_edges_face_one_way():
-    """Every edge faces along the radius, blurred 1.5 px that way; the field model says across
-    it is 2 px: the map shows the worse, 2 px, as the blur graph does."""
+def test_the_blur_map_reads_its_edges_own_blur_whichever_way_they_face():
+    """Every edge faces along the radius, blurred 1.5 px; the field model says across it is
+    2 px: the map shows the edges' own 1.5 px, as the blur graph's dots do. With half the edges
+    across the radius at 2.5 px, the two directions averaged."""
     rng = np.random.default_rng(2)
     n = 20000
     x, y = rng.uniform(0, W, n), rng.uniform(0, H, n)
     field = BlurField((2.25, 0.0, 0.0), (4.0, 0.0, 0.0), 1.0, (0.0, 0.0), 0.5)
     s2, _ = _local([_erf_profiles(x, y, np.ones(n), np.full(n, 1.5))], field)
-    assert np.nanmedian(s2[4:-4, 4:-4]) == pytest.approx(4.0, rel=0.05)
+    assert np.nanmedian(s2[4:-4, 4:-4]) == pytest.approx(1.5 ** 2, rel=0.05)
+    c2 = (np.arange(n) % 2).astype(float)                   # alternately along and across
+    s2, _ = _local([_erf_profiles(x, y, c2, np.where(c2 > 0.5, 1.5, 2.5))], field)
+    assert np.nanmedian(s2[4:-4, 4:-4]) == pytest.approx(_pooled_sigma([1.5, 2.5]) ** 2,
+                                                         rel=0.06)
 
 
 def test_the_center_is_measured_as_a_disc_the_way_a_ring_is():
     """Blur 1.2 px within 100 px of the center, 2.5 px beyond: the center's dot comes first, from
-    a disc just wide enough for one (as a ring's, the worse of radial and tangential), reads the
+    a disc just wide enough for one (as a ring's, all its edges whichever way they face), reads the
     inner blur, and the first ring starts where it ends; with few edges near the center the disc
     is wider, and still reads it."""
     rng = np.random.default_rng(3)

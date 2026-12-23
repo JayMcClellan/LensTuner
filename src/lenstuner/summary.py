@@ -134,7 +134,7 @@ def center_blur(p: Profile) -> float | None:
     frames of any size. None where the blur wasn't measured."""
     if p.mtf50 is None:
         return None
-    return float(chart.worst_case_blur(p)(0.0)) * chart.BLUR_PER_SIGMA * p.optics.subject_um_per_px
+    return float(chart.blur_curve(p)(0.0)) * chart.BLUR_PER_SIGMA * p.optics.subject_um_per_px
 
 
 def lateral_ca(p: Profile) -> tuple[float, float | None] | None:

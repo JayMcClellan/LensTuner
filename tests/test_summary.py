@@ -13,7 +13,7 @@ def _profile(measured=None, settings=None):
     blur = pf.BlurField((4.0, 1.0, 0.5), (4.0, 2.0, 1.0), 0.95, (0.0, 0.0), 1.0)
     p = pf.Profile("p", 800, 600, pf.Optics(10, 35.64, 35.64e3 / 800, 0.28),
                    {"R": pf.CaModel(), "B": pf.CaModel()}, blur, blur,
-                   [(0.1, 2.0, 2.0), (0.5, 2.3, 2.4), (0.8, 2.9, 3.1)], label="Lens A")
+                   [(0.1, 2.0), (0.5, 2.4), (0.8, 3.1)], label="Lens A")
     p.measured, p.settings = measured, settings
     return p
 

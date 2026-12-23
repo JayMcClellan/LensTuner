@@ -155,13 +155,11 @@ def _solve(x: np.ndarray, y: np.ndarray, weight: np.ndarray, shrink: list[int]) 
 
 
 def fit_records(rho: np.ndarray, c2: np.ndarray, s2: np.ndarray, optics: Optics,
-                min_bin_weight: float, bins: int, weight: np.ndarray | None = None,
-                edges: np.ndarray | None = None
-                ) -> tuple[BlurField, list[tuple[float, float, float]]]:
-    """The field model and the chart's dots for records of MTF50 sigma^2 (px^2) along edge
-    normals at radius `rho`, `c2` being cos^2 of the normal's angle to the radius. Each record
-    counts `weight` times (default once). A dot per ring: between `edges` (rho), else `bins`
-    rings out to the records' reach."""
+                weight: np.ndarray | None = None) -> BlurField:
+    """The field model for records of MTF50 sigma^2 (px^2) along edge normals at radius `rho`,
+    `c2` being cos^2 of the normal's angle to the radius, radial and tangential apart. Each
+    record counts `weight` times (default once). The chart's dots and curve don't come from it
+    (`ring_dots`); the edge map's colors and the fallback do."""
     weight = np.ones(len(s2)) if weight is None else np.asarray(weight, float)
     q, d = rho**2, 2 * c2 - 1                           # d: +1 along the radius, -1 around it
     y = np.asarray(s2, np.float64)
@@ -182,27 +180,8 @@ def fit_records(rho: np.ndarray, c2: np.ndarray, s2: np.ndarray, optics: Optics,
         b = coefficients(np.r_[floor, _solve(x[:, cols[1:]], y - floor, wt,
                                              [i - 1 for i in shrink])], cols)
     rho_max = float(np.quantile(rho, blur.RHO_MAX_QUANTILE))
-    field = BlurField((b[0], b[1] + b[3], b[2] + b[4]), (b[0], b[1] - b[3], b[2] - b[4]),
-                      rho_max, (0.0, 0.0), diffraction_sigma_px(optics))
-    edges = blur.ring_edges(rho_max, bins) if edges is None else edges
-    ring = np.digitize(rho, edges) - 1
-    dots = []
-    for k in range(len(edges) - 1):
-        sel = ring == k
-        if weight[sel].sum() < min_bin_weight or sel.sum() < 2:
-            continue
-        if len(cols) == 5 and sel.sum() >= 4:
-            p = _solve(np.c_[np.ones(sel.sum()), d[sel]], y[sel], wt[sel], [1])
-        elif len(cols) == 5:
-            # A ring whose edges don't cover every direction (a grid at 45 degrees to the radius)
-            # can't tell the two apart, and their average would understate the worse one, which
-            # is what the chart shows: no dot, and the curve follows the rings that can.
-            continue
-        else:
-            p = np.array([np.average(y[sel], weights=wt[sel]), 0.0])
-        dots.append((float(np.average(rho[sel], weights=weight[sel])),
-                     float(np.sqrt(max(p[0] + p[1], 0))), float(np.sqrt(max(p[0] - p[1], 0)))))
-    return field, dots
+    return BlurField((b[0], b[1] + b[3], b[2] + b[4]), (b[0], b[1] - b[3], b[2] - b[4]),
+                     rho_max, (0.0, 0.0), diffraction_sigma_px(optics))
 
 
 def _flat_field(optics: Optics) -> BlurField:
@@ -260,15 +239,19 @@ def _filled(total: np.ndarray, seen: np.ndarray) -> np.ndarray:
     return np.interp(i, i[ok], p[ok])
 
 
+def _gray(total, seen, shape) -> np.ndarray:
+    """A pooled group's average profile, gray: its colors' parts added (`_filled` each)."""
+    if len(shape) == 1:
+        return _filled(total, seen)
+    return sum(_filled(total[c], seen[c]) for c in range(shape[0]))
+
+
 def _group_sigma2(total, seen, count, defocus, shape, step: float = STEP,
                   gain: float = 1.0) -> float | None:
     """A pooled group's MTF50 sigma^2 (px^2), its MTF50 taken down by `gain` (`window_gain`),
     less the blur its profiles carry from being off focus (their mean defocus^2); None where
     its average profile has no MTF50."""
-    if len(shape) == 1:
-        f = f50(_filled(total, seen), step)
-    else:                                               # the colors' parts, pooled, added
-        f = f50(sum(_filled(total[c], seen[c]) for c in range(shape[0])), step)
+    f = f50(_gray(total, seen, shape), step)
     if f is None:
         return None
     return (SIGMA_PER_F50 * gain / f) ** 2 - defocus / count
@@ -279,13 +262,12 @@ def local_blur(sets: list[EdgeProfiles], field: BlurField, w: int, h: int, cell:
     """The MTF50 blur by place, as the blur graph's but pooled by where the edges are, not by
     ring: on a grid of cells `cell` px apart, each cell's profiles averaged with a Gaussian of
     `length` px over its neighbors, apart for edges facing along the radius and across it (cos^2
-    of the normal's angle to it at least 0.5, or less), each kind's MTF50 sigma^2 read off as
-    for a ring's group (`_group_sigma2`). The graph shows the worse of radial and tangential
-    blur, and a place's edges may all face one way, so each kind's sigma^2 is taken to the worse
-    direction by the field model's own ratio there (worse sigma^2 over the model's at the kind's
-    mean cos^2), and the two are averaged by their profiles. Returns that sigma^2 (px^2; nan
-    where fewer than `min_profiles` profiles lie within about a smoothing length, or no kind
-    has MIN_GROUP) and the profiles within about a smoothing length, per cell."""
+    of the normal's angle to it at least 0.5, or less). The two kinds' average profiles are
+    averaged with equal weight (a kind only where it has MIN_GROUP profiles near), as `ring_dots`
+    does with a ring's direction groups, and the cell's MTF50 sigma^2 read off that, taken down
+    by the window gain, less the kinds' mean defocus^2. Returns that sigma^2 (px^2; nan where
+    fewer than `min_profiles` profiles lie within about a smoothing length, or neither kind has
+    MIN_GROUP) and the profiles within about a smoothing length, per cell."""
     from scipy import ndimage
 
     sets = [s for s in sets if len(s) and s.x is not None]
@@ -294,25 +276,27 @@ def local_blur(sets: list[EdgeProfiles], field: BlurField, w: int, h: int, cell:
         return np.full((gh, gw), np.nan), np.zeros((gh, gw))
     shape = sets[0].profiles.shape[1:]
     size = int(np.prod(shape))
-    gain = window_gain(field.diffraction_sigma_px, sets[0].step)
+    step = sets[0].step
+    gain = window_gain(field.diffraction_sigma_px, step)
     sm = length / cell
     near = 2 * math.pi * sm * sm               # cells within about a smoothing length
-    cx, cy = (w - 1) / 2, (h - 1) / 2
-    gx, gy = np.meshgrid((np.arange(gw) + 0.5) * cell, (np.arange(gh) + 0.5) * cell)
-    sr, st = field.sigmas_unclamped(np.hypot(gx - cx, gy - cy) / math.hypot(cx, cy))
-    worse = np.maximum(sr, st) ** 2
-    est, weight, profiles_near = np.zeros((gh, gw)), np.zeros((gh, gw)), np.zeros((gh, gw))
+
+    def smooth(a):
+        return ndimage.gaussian_filter(a.reshape(gh, gw, -1), (sm, sm, 0), mode="constant",
+                                       truncate=3.0).reshape(gh * gw, -1)
+
+    kinds = []
     for radial in (True, False):
         total = np.zeros((gh * gw, size))
         seen = np.zeros((gh * gw, size))
-        sums = np.zeros((gh * gw, 3))                   # profiles, cos^2, defocus^2
+        sums = np.zeros((gh * gw, 2))                   # profiles, defocus^2
         for s in sets:
             m = (s.c2 >= 0.5) == radial
             idx = np.nonzero(m)[0]
             cells = (np.clip((s.y[idx] / cell).astype(int), 0, gh - 1) * gw
                      + np.clip((s.x[idx] / cell).astype(int), 0, gw - 1))
             d2 = s.defocus2[idx] if s.defocus2 is not None else np.zeros(len(idx))
-            np.add.at(sums, cells, np.c_[np.ones(len(idx)), s.c2[idx], d2])
+            np.add.at(sums, cells, np.c_[np.ones(len(idx)), d2])
             for a in range(0, len(idx), BATCH):
                 part = np.asarray(s.profiles[idx[a:a + BATCH]], np.float32).reshape(-1, size)
                 c = cells[a:a + BATCH]
@@ -322,37 +306,28 @@ def local_blur(sets: list[EdgeProfiles], field: BlurField, w: int, h: int, cell:
                 total[c[starts]] += np.add.reduceat(np.nan_to_num(part), starts, 0)
                 seen[c[starts]] += np.add.reduceat(np.isfinite(part).astype(np.float32),
                                                    starts, 0)
-
-        def smooth(a):
-            return ndimage.gaussian_filter(a.reshape(gh, gw, -1), (sm, sm, 0), mode="constant",
-                                           truncate=3.0).reshape(gh * gw, -1)
-
-        total, seen, sums = smooth(total), smooth(seen), smooth(sums)
-        n = sums[:, 0]
-        profiles_near += (n * near).reshape(gh, gw)
-        for k in np.nonzero(n * near >= MIN_GROUP)[0]:
-            s2 = _group_sigma2(total[k].reshape(shape), seen[k].reshape(shape), n[k],
-                               sums[k, 2], shape, sets[0].step, gain)
-            if s2 is None:
-                continue
-            i, j = divmod(int(k), gw)
-            c2 = sums[k, 1] / n[k]
-            model = c2 * sr[i, j] ** 2 + (1 - c2) * st[i, j] ** 2
-            ratio = worse[i, j] / model if field.fit_ok and model > 0 else 1.0
-            est[i, j] += n[k] * s2 * ratio
-            weight[i, j] += n[k]
-    with np.errstate(invalid="ignore", divide="ignore"):
-        out = est / weight
-    out[(weight == 0) | (profiles_near < min_profiles)] = np.nan
-    return out, profiles_near
+        kinds.append((smooth(total), smooth(seen), smooth(sums)))
+    out = np.full(gh * gw, np.nan)
+    profiles_near = sum(k[2][:, 0] for k in kinds) * near
+    for i in np.nonzero(profiles_near >= min_profiles)[0]:
+        used = [k for k in kinds if k[2][i, 0] * near >= MIN_GROUP]
+        if not used:
+            continue
+        esf = np.mean([_gray(tot[i].reshape(shape), sn[i].reshape(shape), shape)
+                       for tot, sn, _ in used], 0)
+        f = f50(esf, step)
+        if f is None:
+            continue
+        defocus = np.mean([sums[i, 1] / sums[i, 0] for _, _, sums in used])
+        out[i] = (SIGMA_PER_F50 * gain / f) ** 2 - defocus
+    return out.reshape(gh, gw), profiles_near.reshape(gh, gw)
 
 
-def _records(sets: list[EdgeProfiles], edges: np.ndarray, shape, gain: float = 1.0
-             ) -> tuple[np.ndarray, ...]:
-    """Each (ring, direction) group's record: its profiles' mean rho and c2, its MTF50 sigma^2
-    (`_group_sigma2`, with `gain`) and its profile count, for the groups with at least
-    MIN_GROUP profiles and an MTF50. The rings lie between `edges` (rho); profiles past the
-    last one count in it."""
+def _pooled(sets: list[EdgeProfiles], edges: np.ndarray, shape) -> tuple[np.ndarray, ...]:
+    """The profiles pooled by (ring, direction) group, ring k's ANGLE_BINS groups at k *
+    ANGLE_BINS onward (by the normal's angle to the radius): per group the profiles' total and
+    the count with each sample, the profile count, the sums of rho and c2, and of defocus^2. The
+    rings lie between `edges` (rho); profiles past the last one count in it."""
     rings = len(edges) - 1
     n_groups = rings * ANGLE_BINS
     total = np.zeros((n_groups, *shape))
@@ -373,6 +348,15 @@ def _records(sets: list[EdgeProfiles], edges: np.ndarray, shape, gain: float = 1
             pos[k] += [s.rho[m].sum(), s.c2[m].sum()]
             if s.defocus2 is not None:
                 defocus[k] += s.defocus2[m].sum()
+    return total, seen, count, pos, defocus
+
+
+def _records(sets: list[EdgeProfiles], edges: np.ndarray, shape, gain: float = 1.0
+             ) -> tuple[np.ndarray, ...]:
+    """Each (ring, direction) group's record (`_pooled`): its profiles' mean rho and c2, its
+    MTF50 sigma^2 (`_group_sigma2`, with `gain`) and its profile count, for the groups with at
+    least MIN_GROUP profiles and an MTF50: what the field model is fitted to."""
+    total, seen, count, pos, defocus = _pooled(sets, edges, shape)
     rs, cs, s2, counts = [], [], [], []
     for k in np.nonzero(count >= MIN_GROUP)[0]:
         g = _group_sigma2(total[k], seen[k], count[k], defocus[k], shape, sets[0].step, gain)
@@ -385,21 +369,45 @@ def _records(sets: list[EdgeProfiles], edges: np.ndarray, shape, gain: float = 1
     return np.array(rs), np.array(cs), np.array(s2), np.array(counts)
 
 
+def ring_dots(sets: list[EdgeProfiles], edges: np.ndarray, shape, step: float, gain: float,
+              min_profiles: float = MIN_DOT_PROFILES) -> list[tuple[float, float]]:
+    """The chart's dots: per ring between `edges` (`_pooled`), the blur of all its edges
+    whichever way they face. Each direction group's profiles are averaged, and the groups with
+    at least MIN_GROUP profiles averaged with equal weight, so an uneven mix of directions
+    doesn't lean the dot toward one of them (a checkerboard's two edge families balance anyway,
+    and so give the average of radial and tangential blur at any angle). Its MTF50 taken down
+    by `gain`, less the used groups' mean defocus^2, as `_group_sigma2`. A ring needs
+    `min_profiles` profiles. Returns (the ring's mean rho, sigma in px) per ring that gives one."""
+    total, seen, count, pos, defocus = _pooled(sets, edges, shape)
+    dots = []
+    for k in range(len(edges) - 1):
+        groups = range(k * ANGLE_BINS, (k + 1) * ANGLE_BINS)
+        used = [j for j in groups if count[j] >= MIN_GROUP]
+        n = count[list(groups)].sum()
+        if n < min_profiles or not used:
+            continue
+        f = f50(np.mean([_gray(total[j], seen[j], shape) for j in used], 0), step)
+        if f is None:
+            continue
+        s2 = (SIGMA_PER_F50 * gain / f) ** 2 - np.mean([defocus[j] / count[j] for j in used])
+        dots.append((float(pos[list(groups), 0].sum() / n), float(np.sqrt(max(s2, 0.0)))))
+    return dots
+
+
 def fit_profiles(sets: list[EdgeProfiles], optics: Optics, bins: int = 8
-                 ) -> tuple[BlurField, list[tuple[float, float, float]],
-                            tuple[float, float] | None]:
-    """The MTF50 blur field and the chart's dots from the edge profiles of one or more images,
-    all averaged together by radius ring and edge direction. The center is measured the same
-    way, as a disc: the smallest around it, starting with the CENTER_PROFILES profiles nearest
-    it and growing by CENTER_GROWTH, whose groups give a dot (the worse of radial and
-    tangential, as a ring's: it needs edges facing every way), with the rings starting where it
-    ends (those it covers give way, and a leftover under half a ring wide joins the next), so no
-    profile counts twice. On a coarse target few edges lie near the center and the disc is
-    wider: a little less local, still a measurement. Its dot is the first, at its profiles' mean
-    radius, and the curve through the dots then reaches the center. Returns the field, the
-    dots, and the center's (worse sigma in px, the disc's radius in rho; None where no disc
-    short of the outermost ring gives a dot). If there are too few clean profiles, the result
-    is diffraction only with `fit_ok` False."""
+                 ) -> tuple[BlurField, list[tuple[float, float]], tuple[float, float] | None]:
+    """The MTF50 blur field and the chart's dots from the edge profiles of one or more images.
+    The dots (`ring_dots`) are each ring's blur over all its edges, whichever way they face; the
+    field model (`fit_records`) keeps radial and tangential apart, for the edge map's colors.
+    The center is measured the same way, as a disc: the smallest around it, starting with the
+    CENTER_PROFILES profiles nearest it and growing by CENTER_GROWTH, that gives a dot, with the
+    rings starting where it ends (those it covers give way, and a leftover under half a ring
+    wide joins the next), so no profile counts twice. On a coarse target few edges lie near the
+    center and the disc is wider: a little less local, still a measurement. Its dot is the
+    first, at its profiles' mean radius, and the curve through the dots then reaches the
+    center. Returns the field, the dots (rho, sigma in px), and the center's (sigma in px, the
+    disc's radius in rho; None where no disc short of the outermost ring gives a dot). If there
+    are too few clean profiles, the result is diffraction only with `fit_ok` False."""
     sets = [s for s in sets if len(s)]
     if sum(len(s) for s in sets) < MIN_PROFILES:
         return _flat_field(optics), [], None
@@ -407,7 +415,12 @@ def fit_profiles(sets: list[EdgeProfiles], optics: Optics, bins: int = 8
     rho_max = float(np.quantile(rho_all, blur.RHO_MAX_QUANTILE))
     rings = blur.ring_edges(rho_max, bins)
     shape = sets[0].profiles.shape[1:]                   # (len(T)) or (3, len(T))
-    gain = window_gain(diffraction_sigma_px(optics), sets[0].step)
+    step = sets[0].step
+    gain = window_gain(diffraction_sigma_px(optics), step)
+    rs, cs, s2, counts = _records(sets, rings, shape, gain)
+    if len(s2) < 8:
+        return _flat_field(optics), [], None
+    field = fit_records(rs, cs, s2, optics, counts)
     n = CENTER_PROFILES
     while n <= len(rho_all):
         reach = float(rho_all[n - 1])
@@ -418,16 +431,8 @@ def fit_profiles(sets: list[EdgeProfiles], optics: Optics, bins: int = 8
         after = rings[rings > reach]
         if len(after) > 1 and after[0] - reach < rings[1] / 2:
             after = after[1:]
-        edges = np.r_[0.0, reach, after]
-        rs, cs, s2, counts = _records(sets, edges, shape, gain)
-        if len(s2) < 8:
-            break
-        field, dots = fit_records(rs, cs, s2, optics, MIN_DOT_PROFILES, bins, counts, edges)
+        dots = ring_dots(sets, np.r_[0.0, reach, after], shape, step, gain)
         if dots and dots[0][0] < reach:                  # the center gave a dot
-            return field, dots, (max(dots[0][1], dots[0][2]), reach)
+            return field, dots, (dots[0][1], reach)
         n = max(n + 1, int(n * CENTER_GROWTH))
-    rs, cs, s2, counts = _records(sets, rings, shape, gain)   # no center dot: the rings alone
-    if len(s2) < 8:
-        return _flat_field(optics), [], None
-    field, dots = fit_records(rs, cs, s2, optics, MIN_DOT_PROFILES, bins, counts)
-    return field, dots, None
+    return field, ring_dots(sets, rings, shape, step, gain), None   # no center dot: the rings

@@ -24,7 +24,7 @@ def _profile(name="stack", label="", mag=10.0, fit_ok=True, sharp=False):
          "B": pf.CaModel(0.361, 0.946, 0.149, 0.32)},
         pf.BlurField((sigma, 1.2, 8.0), (sigma, 0.5, 2.0), 0.97, (0.0, 0.0), 0.95, fit_ok),
         pf.BlurField((sigma, 1.2, 8.0), (sigma, 0.5, 2.0), 0.97, (0.0, 0.0), 0.95, fit_ok),
-        [(0.1, 0.1, 0.1)] if sharp else [(0.1, 1.6, 1.6), (0.5, 2.0, 1.8), (0.9, 3.0, 2.0)],
+        [(0.1, 0.1)] if sharp else [(0.1, 1.6), (0.5, 2.0), (0.9, 3.0)],
         label, [(0.2, -0.5, 0.1), (0.8, -1.2, 0.6)])
 
 
@@ -109,7 +109,7 @@ def test_the_axis_ends_at_the_cameras_image_circle(width, height, sensor_mm):
                    {"R": pf.CaModel(), "B": pf.CaModel()},
                    pf.BlurField((2.5, 1.2, 8.0), (2.5, 0.5, 2.0), 0.95, (0.0, 0.0), 0.95),
                    pf.BlurField((2.5, 1.2, 8.0), (2.5, 0.5, 2.0), 0.95, (0.0, 0.0), 0.95),
-                   [(0.1, 1.6, 1.6), (0.9, 3.0, 2.0)], "c", [(0.5, -0.5, 0.2)])
+                   [(0.1, 1.6), (0.9, 3.0)], "c", [(0.5, -0.5, 0.2)])
     fig = chart._figure([p])
     blur_ax, ca_ax = _graphs(fig)
     limits = [ax.get_xlim() for ax in (blur_ax, ca_ax)]
@@ -795,9 +795,9 @@ def test_a_circled_letter_stays_with_its_entry_when_the_page_is_cropped():
 def test_the_blur_curve_never_falls_toward_the_edge():
     p = _profile()
     s = 1 / (chart.BLUR_PER_SIGMA * p.optics.subject_um_per_px)       # um at the subject -> px
-    p.chart_bins = [(r, b * s, b * s) for r, b in ((0.07, 0.99), (0.18, 1.05), (0.31, 1.16),
+    p.chart_bins = [(r, b * s) for r, b in ((0.07, 0.99), (0.18, 1.05), (0.31, 1.16),
                                                    (0.40, 1.27), (0.52, 1.62), (0.75, 1.70))]
-    y = chart.worst_case_blur(p)(np.linspace(0, 0.9, 50))
+    y = chart.blur_curve(p)(np.linspace(0, 0.9, 50))
     assert np.all(np.diff(y) >= -1e-12)
     assert y[-1] * chart.BLUR_PER_SIGMA * p.optics.subject_um_per_px > 1.7    # not below the dots
 
@@ -914,7 +914,7 @@ def test_the_diffraction_warning_is_what_the_blur_graph_shows(share, warns):
     sigma = share * line * to_px                               # flat, at this share of it
     flat = pf.BlurField((sigma ** 2, 0.0, 0.0), (sigma ** 2, 0.0, 0.0), 0.97, (0.0, 0.0),
                         p.mtf50.diffraction_sigma_px)
-    dots = [(r, sigma, sigma) for r in (0.1, 0.5, 0.9)]        # the curve is fitted to the dots
+    dots = [(r, sigma) for r in (0.1, 0.5, 0.9)]        # the curve is fitted to the dots
     p = dataclasses.replace(p, mtf50=flat, chart_bins=dots)
     c = chart._Curves(p)
     assert c.below_diffraction == warns

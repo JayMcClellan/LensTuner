@@ -134,7 +134,12 @@ Other constants are fixed in code:
 - **Clipped whites** (`measure.clipped`). A white cut off at the top of the range makes edges
   steeper and reads as less blur. Per series, the middle frame is read, and a color with at least
   0.5 % of its pixels at its own brightest value is warned about: natural values don't pile up
-  exactly at the top unless they are cut.
+  exactly at the top unless they are cut. Otherwise, a frame with 0.5 % of its pixels within 10 %
+  of the top it can hold is warned about as close to clipping (`measure.near_top`): for raw files
+  the sensor's white level, from the raw data against each color's black level (`raw.near_top`;
+  developing rescales an image whose brightest value is near the white level up to the top), and
+  for 8 and 16-bit images the format's top, in linear light. Float images (EXR, float TIFF) have
+  no fixed top, so only clipping can be told there.
 - **Monochrome.** Images whose R, G and B are alike (within 1 % of their brightest) are measured
   without chromatic aberration (`measure.monochrome`): the profile is marked monochrome.
 - **Output.** TIFF and PNG keep the input's pixel type (8- or 16-bit integer, or float32 where
@@ -181,12 +186,9 @@ a pool of one, so there is a single code path.
   the Blur graph's first dot. The summary table's blur and the console's "blur at the center"
   are the curve through all the dots at the center (`summary.center_blur`), which a noisy
   center dot moves less than it moves itself; the console gives the dot beside it. It starts with the 100 clean
-  profiles nearest the center (as many as a chart dot needs) and grows by a quarter until its
-  direction groups give a dot, the worse of radial and tangential as a ring's (right at the
-  center the two are equal, so the split there is noise, which lifts the worse a little, as on
-  the rings). That needs edges facing every way: near the center, a grid line that passes it
-  has its edges facing the center along most of its length, so the edges facing sideways set
-  the disc's size. The rings start where the disc ends, those it covers giving way, and a
+  profiles nearest the center (as many as a chart dot needs) and grows by a quarter until it
+  gives a dot, as a ring's: all its edges, whichever way they face (`mtf.ring_dots`). The rings
+  start where the disc ends, those it covers giving way, and a
   leftover under half a ring wide joins the next, so its dot doesn't crowd the center's; no
   profile counts twice.
   Small on a fine target, wider on a coarse one, where it is a little less local but still a
@@ -199,14 +201,14 @@ a pool of one, so there is a single code path.
   over the frame, and below it the pooled edge points for the core blur, each at its place in
   the frame (mm on the sensor from the center, up and right positive) and colored by its own
   blur.
-  - **The map** is the blur graph's own measure, 1/(2·MTF50) of the worse of radial and
-    tangential blur, from the same clean edge profiles, pooled by place instead of by ring
+  - **The map** is the blur graph's own measure, 1/(2·MTF50) of all edges whichever way they
+    face, from the same clean edge profiles, pooled by place instead of by ring
     (`mtf.local_blur`). On a grid of cells (two of the map's own wide), each cell's profiles are
     averaged with a Gaussian 1/24 of the diagonal long over its neighbors, apart for edges
-    facing along the radius and across it, and each kind's MTF50 σ² is read off as for a ring's
-    group, less its profiles' mean defocus. A place's edges may all face one way, so each
-    kind's σ² is taken to the worse direction by the field model's own ratio there, and the two
-    are averaged by their profiles. Interpolated to the map's grid, it is shown as 2.67 σ, with
+    facing along the radius and across it; the two kinds' average profiles are averaged with
+    equal weight (a kind only where it has enough profiles near), as a ring's direction groups
+    are, and the MTF50 σ² is read off that, less the profiles' mean defocus. Interpolated to the
+    map's grid, it is shown as 2.67 σ, with
     a color bar from the map's lowest blur (or the diffraction limit at the nominal NA, if
     lower) to its highest (or 1.5 times that limit, if higher: `measure.EDGE_MAP_TOP`), so a
     lens that is the same everywhere looks it. It is blank where fewer than 100 profiles lie within
@@ -216,6 +218,12 @@ a pool of one, so there is a single code path.
     is not, so it shows a lens that is sharper on one side. A local average is only as good as
     its worst few profiles, which a ring's thousands dilute: strips leave out any profile with a
     sample beyond 1.5 of its rise (`strips.MAX_LEVEL`).
+  - **Coverage** (`measure._coverage`): where the map is blank over more than a tenth of the
+    frame (`MAX_BLANK_SHARE`), or a corner has fewer than 100 edges beyond 0.8 of the
+    half-diagonal, the measurement warns: the share, the bare corners, and to capture more series
+    with the target moved so its edges cover them. The map is computed once, in the
+    measurement, so the warning and the map agree; it is a profile warning (on the chart's first
+    page), and the edge map page shows it under the maps, which shrink a little to make room.
   - **The edge points** are colored by each edge's core σ² scaled by the profile's (MTF50 σ /
     core σ)² at its radius and direction, on the map's colors, so an edge that reads sharper or
     softer than its neighbors (dust, a scratch) stands out. One edge has no MTF50 of its own,
@@ -238,9 +246,22 @@ a pool of one, so there is a single code path.
   that range the centers hardly move. Blank cells inside the edges (a stretch of edges that
   don't measure) are filled for finding it from a smoothing three times as wide
   (`measure._gaps_filled`), so a gap doesn't pull the center; the map drawn keeps them blank.
-- **Coverage notes.** An uneven pool leaves gaps; the corners matter most, since the field model is
-  steepest there. A corner with fewer than 100 edges beyond ρ = 0.8 is named. A series with more than 2 % of
-  its strong edges sharpest in its first or last frame is named too (those edges are left out).
+- **Coverage and range warnings.** An uneven pool leaves gaps; the corners matter most, since
+  the blur grows fastest there. A corner with fewer than 100 edges beyond ρ = 0.8, or blank areas
+  on the edge map over a tenth of the frame, give the coverage warning (see Edge map).
+  Each series' range past its nearest and farthest edges is measured at both ends, in depths of
+  field (of its measured NA): from the 2nd and 98th percentiles of its edges' focus
+  (`strips._spare_range`, `SeriesResult.spare_dof`). The docs advise 2 (`measure.SPARE_DOF`):
+  what the NA's line spread reaches either side of the central edges' focus
+  (`aperture.REACH_DOF`), and more than each edge's parabola through focus needs (2 focus widths,
+  `FOCUS_REACH_W`, about 0.8 depth of field). The range warning (`measure._short_range`) is
+  given under 1 at an end (`MIN_SPARE_DOF`), and under 2 when the shortfall cost something: the
+  NA couldn't be measured, or more than 2 % of the series' strong edges were sharpest in its
+  first or last frame (left out, and said in the warning). The NA pools every series and needs
+  only a few frames past focus on each side, so 1 depth of field is usually enough for it; under
+  1 the NA and the focus graphs often fail. The
+  warning says how many more steps reach 2 at each end short of it, the ends named by distance
+  from the sign of `step_um`. It reaches the chart's first page.
 - **The pool is uneven.** Areas covered by several placements count more, so a corner seen by one
   placement only is measured from that placement alone. That is still better than any one series,
   but a lens whose corners differ (tilt, decentering) gets their average weighted by coverage.
@@ -336,8 +357,8 @@ at other distances, between the middle ones'. Kept as one file (`strips.npy`, ha
   beside a defocused edge) can still be found sharpest in a frame away from the surface. So each
   edge's focus is compared with its area's: per area of 1/16 of the frame diagonal, the median
   focus of the edges in it and the 8 areas around it, weighted by their strength squared, so the
-  strongest edges decide. An edge more than one depth of field from it is left out. A series
-  losing more than 5 % of its strong edges this way is named in a note. Astigmatism can bring
+  strongest edges decide. An edge more than one depth of field from it is left out, without a
+  note: some dust is always there. Astigmatism can bring
   edges facing different ways to focus depths of field apart in the outer field, and an area's
   median follows whichever kind is stronger there, so first each edge's focus is taken less what
   its direction adds: the astigmatism terms of one robust fit to the series' edges, a plane, ρ²,
@@ -684,7 +705,7 @@ lens it is 0.62 λ/NA, the Rayleigh figure most manufacturers quote (some catalo
 the cutoff period λ/(2NA), where contrast reaches zero, which is 19 % lower). The field model
 works in σ throughout; only the display factor is 2.67. It is the whole-system MTF50, the
 target's own softness included, so compare setups measured on the same kind of target. The chart
-shows the worse of the two directions.
+shows the blur of all edges, whichever way they face.
 - **How, for any target.** Every edge gives a profile of gray across its edge from its
   strip at focus, 48 px wide or ±10 b for soft edges (raw pixels in 193 bins, each color centered on its own edge, see Focus
   series), so a rough or curved edge does not smear. Profiles whose contrast is under 0.2 × the
@@ -710,7 +731,17 @@ shows the worse of the two directions.
   coefficients are held towards zero (ridge, a twentieth of the data's own curvature), so where
   the edge directions cannot reliably distinguish radial from tangential blur, the fit does not
   produce an exaggerated split. For example, a checkerboard aligned with the image has both
-  edge directions at 45° to the radius along the diagonals through the center.
+  edge directions at 45° to the radius along the diagonals through the center. The field model
+  keeps radial and tangential apart for the edge map's edge colors and as a fallback; the
+  chart's dots and curve don't come from it.
+- **Dots** (`mtf.ring_dots`): per ring, the profiles of each of the four direction groups (by
+  the angle to the radius) are averaged, and the groups with at least 20 profiles averaged with
+  equal weight, so an uneven mix of directions doesn't lean the dot toward one; the MTF50 of
+  that, divided by the window's gain, less the groups' mean defocus². A ring needs 100
+  profiles. A checkerboard's two edge families balance anyway, so its dot is the average of
+  radial and tangential blur at any angle of the board, and every ring with edges gets one: no
+  direction is needed. Their mean MTF's 50 % point lies between the two directions' blur, near
+  their root-mean-square.
 - **Diffraction line.** The σ whose MTF50 equals that of an ideal circular lens of this NA
   (MTF 0.5 at 0.405 of the cutoff 2·NA/λ). Shown as blur it is 0.62 λ/NA.
 - **Two measures.** The core σ (each edge's fitted step) sees the core of the blur, narrower than
@@ -774,12 +805,12 @@ the light's center.
   defaults to 1.5.
 - **Implementation.** numba `@njit(parallel=True)` per-pixel loops.
 
-## Profile (`lenstuner-profile/2`, JSON)
+## Profile (`lenstuner-profile/3`, JSON)
 Everything is in real units on the sensor: shifts and blur widths in µm, radii in mm. A profile
 belongs to a lens, not to an image size.
 ```json
 {
-  "format": "lenstuner-profile/2",
+  "format": "lenstuner-profile/3",
   "made_by": "LensTuner 0.9.0",
   "name": "the output's name",
   "lens": {"magnification": 10.08, "na": 0.266, "wavelength_um": 0.55,
@@ -799,7 +830,7 @@ belongs to a lens, not to an image size.
     "fit_ok": true
   },
   "mtf50": {"...": "the same keys as blur, by the MTF50 rule; this is what the chart plots"},
-  "chart": {"blur_bins": [[2.1, 7.0, 7.0], ["..."]],
+  "chart": {"blur_bins": [[2.1, 7.0], ["..."]],
             "ca_bins": [[2.1, -0.4, 0.2], ["..."]], "ca_max_radius_mm": 20.3},
   "warnings": ["the NA couldn't be measured (...)"]
 }
@@ -809,7 +840,7 @@ belongs to a lens, not to an image size.
   only when given, which label the lens and draw the diffraction line. A profile that has them as
   `lens.published_na` and `measured.magnification_given`, as older ones do, reads the same.
   `diffraction_sigma_um` in each blur section is at the working NA, as the correction's limits.
-- **Chart bins.** `blur_bins` is (radius mm, radial σ µm, tangential σ µm), by the MTF50 rule;
+- **Chart bins.** `blur_bins` is (radius mm, σ µm), by the MTF50 rule, of all edges in each ring;
   `ca_bins` is (radius mm, R shift µm, B shift µm), the radial shift against green. Both use the
   same eight rings between 0 and the outermost edges (`blur.ring_edges`).
 - **Optional sections.** `focus` (see Field curvature) and `brightness` (see Light falloff), in mm
@@ -896,7 +927,7 @@ belongs to a lens, not to an image size.
   cropped size, so it uses nearly all 1024) and saved at the highest quality that keeps it under
   300 KB, the limits for posting on a forum. `-output` may end in .pdf, .png or .jpg, which is
   trimmed; any other extension is an error.
-- **Graphs.** Blur (the worse of the two directions), Lateral CA (the furthest-apart pair of colors), Relative
+- **Graphs.** Blur (all edges, whichever way they face), Lateral CA (the furthest-apart pair of colors), Relative
   Illumination, and from focus data Astigmatism, Axial CA and Field Curvature (see Field curvature), all
   sizes, all
   against image-circle diameter in mm, which is 2·ρ·half-diagonal·pixel pitch / 1000 on the sensor. The x axis ends at
@@ -953,18 +984,14 @@ belongs to a lens, not to an image size.
   its magnification at the left end, "Subject mm" once, at the right of the lowest, level with
   the numbers) gives the image circle's size at the subject: the x axis divided by the
   magnification.
-- **Series.** Blur: one measure for curve and dots, the worse of radial and tangential blur (the
-  worst case sets the smallest feature that shows in every orientation). Each dot is its ring's
-  own worst case (a ring whose edges don't cover every direction, such as a grid at 45° to the
-  radius, can't tell the two apart, and their average would understate the worse: it gets no
-  dot); the curve is a smooth fit to the dots (σ² in 1, ρ², ρ⁴, none of them negative, so the
-  curve never falls toward the edge; `chart.worst_case_blur`),
-  from the center (the first dot is the center's own disc, see Center blur), so the dots'
-  scatter about it shows how noisy the data are. Fitting the dots rather than drawing the worse
-  half of the profile's field model matters where a ring can't tell radial from tangential (the
-  corners of a checkerboard whose edges lie at 45° to the radius): there the model extrapolates
-  its split. The printed "blur at the center" and "at the edge" are the curve's (the center's
-  own dot is printed beside the first).
+- **Series.** Blur: one measure for curve and dots, the blur of all edges whichever way they
+  face (`mtf.ring_dots`: natural subjects have detail in every direction, so that is how sharp
+  an area looks; the difference between directions is the Astigmatism graph's). The curve is a
+  smooth fit to the dots (σ² in 1, ρ², ρ⁴, none of them negative, so the curve never falls
+  toward the edge; `chart.blur_curve`), from the center (the first dot is the center's own
+  disc, see Center blur), so the dots' scatter about it shows how noisy the data are. The
+  printed "blur at the center" and "at the edge" are the curve's (the center's own dot is
+  printed beside the first).
   Plus a thin solid diffraction line per lens, labeled once ("Diffraction Limit", see Reference
   lines).
   CA: the same eight rings as dots, plus the model curve, as a magnitude from 0. A ring's dot is

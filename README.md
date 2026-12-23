@@ -66,14 +66,15 @@ https://zerenesystems.com/cms/stacker/docs/tables/macromicrodof.
 ![Checkerboard target image](docs/images/grid1.jpg)
 
 A single well-focused image can be used when a focus series is not practical, but fewer results will be measured. 
-To provide many edges when using a sparse target, capture multiple series (views) of the
-target in different positions. Rotate the target about 30 to 40 degrees from the frame's edges (and not within 5 degrees of
-horizontal, vertical or 45) so that edges near the corners face both along and across the radius.
-A rule of thumb for how many series to capture based on the number of checkers or other features visible:
+To provide many edges when using a sparse target, or a small one that doesn't fill the frame,
+capture multiple series (views) of the target, moving and turning it a little between them so the
+series put edges over most of the frame. There is no need to align the target at any particular
+angle or to avoid any angles. A rule of thumb for how many series to capture based on the number
+of checkers or other features visible:
 
 | Features across the frame | Series |
 |---|---|
-| 8 or more | 1-2 (a second one, rotated, adds edge directions) |
+| 8 or more | 1-2 |
 | 4–7 | 5 |
 | 2–3 | 7 |
 | fewer than 2 | 10 |

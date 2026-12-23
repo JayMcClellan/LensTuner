@@ -32,7 +32,7 @@ def _edge_blur(p: Profile) -> float | None:
     """The blur at the edge of the measured field, um at the subject."""
     if p.mtf50 is None:
         return None
-    return (float(chart.worst_case_blur(p)(p.mtf50.rho_max)) * chart.BLUR_PER_SIGMA
+    return (float(chart.blur_curve(p)(p.mtf50.rho_max)) * chart.BLUR_PER_SIGMA
             * p.optics.subject_um_per_px)
 
 

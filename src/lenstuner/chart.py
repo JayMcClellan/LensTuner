@@ -162,24 +162,22 @@ def page_heading(fig, text: str, top_in: float | None = None, note: str = "") ->
     return used
 
 
-def worst_case_blur(p: Profile):
-    """The chart's blur curve, sigma in px as a function of rho: the worse of radial and
-    tangential blur, fitted (sigma^2 in 1, rho^2, rho^4) to the rings' own worst-case values,
-    the chart's dots. Curve and dots are then one measure, and the dots' scatter about the curve
-    shows the noise. (The profile's field model splits radial from tangential everywhere; where
-    a ring can't tell them apart, as in the corners of a checkerboard whose edges lie at 45
-    degrees to the radius, it extrapolates the split, and its worse half ran above the data.)
-    The terms can't be negative, so the curve never falls toward the edge: blur doesn't get
-    better toward the corners, and a free fit bends down after a jump between rings.
-    With fewer than two rings, the field model's worse half."""
+def blur_curve(p: Profile):
+    """The chart's blur curve, sigma in px as a function of rho: the blur of all edges whichever
+    way they face, fitted (sigma^2 in 1, rho^2, rho^4) to the rings' own values, the chart's
+    dots (`mtf.ring_dots`). Curve and dots are then one measure, and the dots' scatter about the
+    curve shows the noise. The terms can't be negative, so the curve never falls toward the
+    edge: blur doesn't get better toward the corners, and a free fit bends down after a jump
+    between rings. With fewer than two rings, the field model's radial and tangential blur
+    averaged (in sigma^2)."""
     from scipy.optimize import nnls
 
     b = p.mtf50
     bins = p.chart_bins
     if len(bins) < 2:
-        return lambda rho: np.maximum(*b.sigmas_unclamped(rho))
+        return lambda rho: np.sqrt(np.mean(np.square(b.sigmas_unclamped(rho)), 0))
     rho = np.array([r[0] for r in bins])
-    s2 = np.array([max(r[1], r[2]) ** 2 for r in bins])
+    s2 = np.array([r[1] ** 2 for r in bins])
     q = rho * rho
     cols = [np.ones_like(q), q] + ([q * q] if len(bins) >= 4 else [])
     coef = nnls(np.stack(cols, 1), s2)[0]
@@ -244,17 +242,14 @@ class _Curves:
         self.mm_per_rho = 2 * p.half_diagonal_px * p.optics.pixel_um / 1000   # image circle
         self.um = p.optics.pixel_um if sensor else p.optics.subject_um_per_px
 
-        def blur_um(sr, st):
-            return BLUR_PER_SIGMA * np.maximum(sr, st) * self.um
-
         b = p.mtf50                                   # None: the blur wasn't measured
         bins = p.chart_bins if b is not None else []
         self.dots_x = np.array([r[0] for r in bins]) * self.mm_per_rho
-        self.dots_y = np.array([blur_um(r[1], r[2]) for r in bins])
+        self.dots_y = np.array([BLUR_PER_SIGMA * r[1] * self.um for r in bins])
         if b is not None:      # from the center (whose own dot, measured, is the first)
             rho = np.linspace(0.0, b.rho_max, 120)
             self.blur_x = rho * self.mm_per_rho
-            self.blur_y = BLUR_PER_SIGMA * worst_case_blur(p)(rho) * self.um
+            self.blur_y = BLUR_PER_SIGMA * blur_curve(p)(rho) * self.um
         # The diffraction limit the Blur graph draws: at the nominal NA (as given, else the
         # working one), at the working magnification as the data are
         self.diffraction = (BLUR_PER_SIGMA * self.um

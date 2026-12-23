@@ -327,7 +327,7 @@ def _print_summary(prof) -> None:
     field = prof.mtf50
     if field is None:                             # not measured: a warning says so
         return
-    curve = chart.worst_case_blur(prof)           # the chart's curve
+    curve = chart.blur_curve(prof)           # the chart's curve
     center, edge = float(curve(0.0)), float(curve(field.rho_max))
     to_um = chart.BLUR_PER_SIGMA * prof.optics.subject_um_per_px
     m = prof.measured or {}

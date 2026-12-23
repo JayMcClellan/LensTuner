@@ -74,6 +74,21 @@ def read(path: str | Path) -> np.ndarray:
     return np.ascontiguousarray(rgb)
 
 
+def near_top(path: str | Path, share: float) -> float:
+    """The share of the sensor's pixels (the raw data, before developing) at or above `share` of
+    the way from their color's black level to the sensor's white level: how close the frame comes
+    to saturating. Read from the raw data because developing rescales it (LibRaw stretches an
+    image whose brightest value is near the white level up to the top)."""
+    path = Path(path)
+    with _open(path) as r:
+        data = r.raw_image_visible.astype(np.float32)
+        colors = r.raw_colors_visible
+        black = np.asarray(r.black_level_per_channel, np.float32)[colors]
+        white = float(r.white_level)
+    top = black + share * (white - black)
+    return float(np.mean(data >= top))
+
+
 def describe(path: str | Path) -> str:
     """One line on how raw frames are developed, for the user."""
     return (f"camera raw ({Path(path).suffix.upper().lstrip('.')}), developed by LibRaw: its "
