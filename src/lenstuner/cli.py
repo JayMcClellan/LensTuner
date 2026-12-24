@@ -16,6 +16,8 @@ from pathlib import Path
 
 import numpy as np
 
+from lenstuner.chartcfg import MAX_SMOOTH
+
 ACTIONS = ("correct", "chart")
 CORRECT_MODES = ("light", "ca", "blur")
 MAX_TEXT = 200                  # longest -title, characters
@@ -27,7 +29,7 @@ USAGE = {
                "[-iterations=3] [-sensor=35.64] [-output=out.tif] image.tif   "
                "(or a folder of images, with -output=folder)",
     "chart": "lenstuner -chart [-output=compare] [-title=\"A title\"] "
-             "[-plot=center_blur:f_number,...] a.profile.json b.profile.json ...   "
+             "[-plot=center_blur:f_number,...] [-smooth=3] a.profile.json b.profile.json ...   "
              "(it writes a chart.cfg beside the chart; lenstuner -chart [folder] makes the "
              "chart again from the folder's chart.cfg)",
 }
@@ -68,6 +70,7 @@ _OPTIONS = {
         "output": _Opt(),
     },
     "chart": {"output": _Opt(), "title": _Opt(str, hi=MAX_TEXT), "plot": _Opt(str, hi=MAX_TEXT),
+              "smooth": _Opt(int, 1, MAX_SMOOTH, lo_open=False),
               "brand": _Opt(str, hi=MAX_TEXT)},     # not in USAGE: replaces "LensTuner <version>"
 }
 _INPUTS = {          # (minimum, maximum) number of bare file paths, and what they are
@@ -157,6 +160,8 @@ def parse(argv: list[str]) -> Command:
             raise UsageError("-output is the name of the chart (with or without .pdf, .png or "
                              f".jpg; all three are written), not {options['output']!r}", action)
     cmd = Command(action, mode, options, inputs)
+    if action == "chart" and "smooth" in options and "plot" not in options:
+        raise UsageError("-smooth is for the plots: give -plot=measure:setting too", action)
     if action == "chart" and "plot" in options:
         from lenstuner import plot
         try:
@@ -420,14 +425,16 @@ def _chart(cmd: Command) -> None:
     again = not cmd.inputs or Path(cmd.inputs[0]).is_dir()     # from a folder's chart.cfg
     if again:
         cfg = chartcfg.load(cmd.inputs[0] if cmd.inputs else Path.cwd())
-        paths, out, title, plot_option, brand = (cfg.profiles, str(cfg.output), cfg.title,
-                                                 cfg.plot, cfg.brand)
+        paths, out, title, plot_option, brand, smooth = (cfg.profiles, str(cfg.output),
+                                                         cfg.title, cfg.plot, cfg.brand,
+                                                         cfg.smooth)
     else:
         paths = [Path(p) for p in cmd.inputs]
         out = cmd.options.get("output") or "compare"
         title = str(cmd.options.get("title", ""))
         plot_option = str(cmd.options.get("plot", ""))
         brand = str(cmd.options.get("brand", ""))
+        smooth = int(cmd.options.get("smooth", 0))
     if brand:
         chart.BRAND = brand
     notes = summary.find_notes(Path(out).parent)        # notes.md or notes.txt beside the chart
@@ -435,7 +442,7 @@ def _chart(cmd: Command) -> None:
     plots = []
     if plot_option:
         from lenstuner import plot
-        plots = [(plot.image_name(m, x), plot.figure(profiles, m, x, title))
+        plots = [(plot.image_name(m, x), plot.figure(profiles, m, x, title, smooth))
                  for m, x in plot.parse(plot_option)]
     files = chart.draw(profiles, out, title,
                        image_pages=[i for p in paths for i in chart.lens_images(p)],
@@ -446,7 +453,7 @@ def _chart(cmd: Command) -> None:
           + f" and its {(len(files) - 1) // 2} graphs (PNG and JPG) in "
           f"{files[0].parent / chart.CHARTS_FOLDER}")
     if not again:
-        cfg_path = chartcfg.write(paths, out, title, plot_option, brand)
+        cfg_path = chartcfg.write(paths, out, title, plot_option, brand, smooth)
         print(f"wrote {cfg_path}: run lenstuner -chart in that folder to make the chart again")
 
 

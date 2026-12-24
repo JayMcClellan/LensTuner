@@ -21,7 +21,8 @@ from pathlib import Path
 FILE = "chart.cfg"
 MAX_TEXT = 200                     # longest title, plot list or name, characters
 MAX_PROFILES = 100
-KEYS = ("profiles", "title", "plot", "brand", "output")
+MAX_SMOOTH = 6                     # highest degree of the plots' smooth line
+KEYS = ("profiles", "title", "plot", "smooth", "brand", "output")
 
 
 class ChartConfigError(ValueError):
@@ -36,6 +37,7 @@ class ChartConfig:
     title: str = ""
     plot: str = ""
     brand: str = ""
+    smooth: int = 0                # the plots' smooth line: its degree (0: none)
 
 
 def _text(path: Path, key: str, value) -> str:
@@ -90,8 +92,17 @@ def load(folder: str | Path) -> ChartConfig:
             plot.parse(out["plot"])
         except plot.PlotError as e:
             raise ChartConfigError(f"{path}: {e}") from e
+    smooth = d.get("smooth", 0)
+    if "smooth" in d:
+        if not isinstance(smooth, int) or isinstance(smooth, bool) \
+                or not 1 <= smooth <= MAX_SMOOTH:
+            raise ChartConfigError(f"{path}: smooth is the degree of the smooth line through the "
+                                   f"plots' points, a whole number from 1 to {MAX_SMOOTH} (3 for "
+                                   f"a cubic), not {smooth!r}")
+        if "plot" not in out:
+            raise ChartConfigError(f"{path}: smooth is for the plots, but there is no plot")
     return ChartConfig(folder, profiles, folder / out.get("output", folder.name),
-                       out.get("title", ""), out.get("plot", ""), out.get("brand", ""))
+                       out.get("title", ""), out.get("plot", ""), out.get("brand", ""), smooth)
 
 
 def _quote(text: str) -> str:
@@ -107,7 +118,7 @@ def _relative(profile: Path, folder: Path) -> str:
 
 
 def text(profiles: list[Path], output: str | Path, title: str = "", plot: str = "",
-         brand: str = "") -> str:
+         brand: str = "", smooth: int = 0) -> str:
     """The chart.cfg for a chart made at `output` (its path, with or without an extension) from
     `profiles`."""
     base = Path(output).resolve()
@@ -126,6 +137,9 @@ def text(profiles: list[Path], output: str | Path, title: str = "", plot: str = 
     if plot:
         lines += ["", "# Graphs of a result against a setting, as -plot=measure:setting,...",
                   f"plot = {_quote(plot)}"]
+    if smooth:
+        lines += ["", "# The plots' points joined by a smooth line: a polynomial of this degree",
+                  "# fitted to them (3: a cubic), as -smooth=degree", f"smooth = {smooth}"]
     if brand:
         lines += ["", f"brand = {_quote(brand)}"]
     if base.name != folder.name:
@@ -135,11 +149,11 @@ def text(profiles: list[Path], output: str | Path, title: str = "", plot: str = 
 
 
 def write(profiles: list[Path], output: str | Path, title: str = "", plot: str = "",
-          brand: str = "") -> Path:
+          brand: str = "", smooth: int = 0) -> Path:
     """Write the chart.cfg beside a chart made at `output`; returns its path."""
     base = Path(output).resolve()
     if base.suffix.lower() in (".pdf", ".png", ".jpg", ".jpeg"):
         base = base.with_suffix("")
     path = base.parent / FILE
-    path.write_text(text(profiles, output, title, plot, brand), encoding="utf-8")
+    path.write_text(text(profiles, output, title, plot, brand, smooth), encoding="utf-8")
     return path

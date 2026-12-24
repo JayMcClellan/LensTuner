@@ -564,6 +564,13 @@ a number of your own from the `[params]` section of `lenstuner.cfg` (see
 lenstuner -chart -output=infinity -plot=lateral_ca:infinity_mm a.profile.json b.profile.json
 ```
 
+**Smoothing the plot line.** Measurements scatter a little, so a line joining every point can zigzag
+when the points are close together. Add `-smooth=3` (or `smooth = 3` in `chart.cfg`) to draw
+instead a smooth curve fitted to all the points, with the points themselves still shown as dots.
+The number is the curve's degree: 1 is a straight line, 2 a parabola, 3 a cubic, up to 6. A
+higher degree follows the points more closely but may wiggle between them; 2 or 3 suits most
+sweeps. It needs more profiles than its degree, and applies to all the plots in the chart.
+
 ## Next
 
 [Image correction](image-correction.md) uses the profile this measurement writes to compensate for blur,

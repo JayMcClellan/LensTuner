@@ -19,7 +19,7 @@ writes a profile and a chart, and corrects images, stacked or not, with the prof
    corrects a stacked image, or with a folder of images and `-output=folder`, every image in it
    (results keep their names; it stops before starting if any result file exists). `-correct` alone does all three in that order (the light falloff,
    then CA, then deconvolution); `=light`, `=ca` or `=blur` does one.
-4. `lenstuner -chart [-output=compare] [-title=...] [-plot=measure:setting,...] a.profile.json b.profile.json ...`
+4. `lenstuner -chart [-output=compare] [-title=...] [-plot=measure:setting,...] [-smooth=3] a.profile.json b.profile.json ...`
    compares lenses on one chart. `-plot=measure:setting` (`plot.py`) adds a graph of one result
    (center blur, edge blur, lateral CA, axial CA, field curvature, astigmatism,
    magnification, distortion, the measured NA, alone against the nominal or as its share) versus one setting of
@@ -30,13 +30,15 @@ writes a profile and a chart, and corrects images, stacked or not, with the prof
    Limit beside a blur. A `[params]` table in `lenstuner.cfg` (`settings._params`: names of
    letters, digits and underscores, a number or `{ value, label }`) adds the user's own settings,
    kept in the profile with the others, with a linear axis labeled as given (else the name as
-   words). Each is a graph in `charts` and, two to a page where they fit, in the PDF on the pages
-   after the summary page.
+   words). `-smooth=degree` (1 to 6) leaves the points as dots under a polynomial of that degree
+   fitted to them by least squares (`plot._smooth_line`, in the logarithm of a log axis's setting),
+   instead of straight lines joining them; it needs more points than its degree. Each is a graph
+   in `charts` and, two to a page where they fit, in the PDF on the pages after the summary page.
    The first page's title, legend, summary table and warnings are also an image of their own,
    `<name>.summary.png` and `.jpg` in `charts` (`chart._summary_box`: the page's own texts and
    marks down to the table's bottom, without the graph under it), for posting.
    A chart made from file names also writes `chart.cfg` beside it (`chartcfg.py`): TOML with the
-   profiles (relative to the folder, in order), `title`, `plot`, `brand` and, when it differs
+   profiles (relative to the folder, in order), `title`, `plot`, `smooth`, `brand` and, when it differs
    from the folder's name, `output`. `lenstuner -chart` in that folder, or `lenstuner -chart
    <folder>`, makes the chart again from it, reading the profiles as they are; it takes no
    options (edit the file). A chart from file names replaces the file; one chart to a folder.

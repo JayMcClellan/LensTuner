@@ -1,6 +1,7 @@
 import dataclasses
 
 import matplotlib
+import numpy as np
 import pytest
 from test_chart import _profile, _with_focus
 
@@ -55,6 +56,30 @@ def test_a_plot_draws_its_points_in_order_and_needs_two_profiles():
         plot.figure(lenses, "center_blur", "grid_square_mm")
 
 
+def test_a_smoothed_plot_leaves_the_points_as_dots_under_a_fitted_polynomial():
+    """With smooth = degree, the points are drawn as dots and the line is the polynomial of that
+    degree fitted to them, across the points."""
+    fs = np.array([3.0, 4.0, 6.0, 8.0, 10.0])
+    mags = 2.0 + (fs - 6.0) ** 2 / 4                       # a parabola in the setting
+    lenses = [_lens(f, mag=m) for f, m in zip(fs, mags, strict=True)]
+    fig = plot.figure(lenses, "magnification", "f_number", smooth=2)
+    ax = fig.axes[0]
+    dots, line = ax.lines[0], ax.lines[1]
+    assert np.allclose(dots.get_ydata(), mags)
+    # the f-number's axis is logarithmic, so the fit is in its logarithm: near, not through
+    assert np.interp(6.0, line.get_xdata(), line.get_ydata()) == pytest.approx(2.0, abs=0.3)
+    assert dots.get_linestyle() == "None" and dots.get_marker() == "o"
+    assert line.get_marker() in ("None", "", None) and len(line.get_xdata()) == plot.SMOOTH_SAMPLES
+    assert line.get_xdata()[0] == pytest.approx(3.0) and line.get_xdata()[-1] == pytest.approx(10.0)
+    assert plot.SMOOTH_LABEL in [t.get_text() for t in ax.get_legend().get_texts()]
+    matplotlib.pyplot.close(fig)
+    # on a logarithmic axis the fit is in the logarithm: a straight line there stays straight
+    xs, ys = plot._smooth_line(np.array([2.0, 4.0, 8.0]), np.array([1.0, 2.0, 3.0]), 1, True)
+    assert np.allclose(ys, 1.0 + np.log2(xs / 2.0))
+    with pytest.raises(plot.PlotError, match="smooth = 3 needs at least 4 profiles"):
+        plot.figure(lenses[:3], "center_blur", "f_number", smooth=3)
+
+
 def test_the_chart_command_checks_its_plot_option(tmp_path):
     (tmp_path / "a.profile.json").write_bytes(b"x")
     assert main(["-chart", "-plot=center_blur", str(tmp_path / "a.profile.json")]) == 2
@@ -62,6 +87,14 @@ def test_the_chart_command_checks_its_plot_option(tmp_path):
         parse(["-chart", "-plot=center_blur:f-stop", str(tmp_path / "a.profile.json")])
     assert parse(["-chart", "-plot=center_blur:f_number",
                   str(tmp_path / "a.profile.json")]).options["plot"] == "center_blur:f_number"
+    assert parse(["-chart", "-plot=center_blur:f_number", "-smooth=3",
+                  str(tmp_path / "a.profile.json")]).options["smooth"] == 3
+    for bad, words in (("-smooth=0", "at least 1"), ("-smooth=7", "at most 6"),
+                       ("-smooth=2.5", "whole number")):
+        with pytest.raises(UsageError, match=words):
+            parse(["-chart", "-plot=center_blur:f_number", bad, str(tmp_path / "a.profile.json")])
+    with pytest.raises(UsageError, match="give -plot"):
+        parse(["-chart", "-smooth=3", str(tmp_path / "a.profile.json")])
 
 
 def test_the_plots_follow_the_first_page_and_come_before_the_other_graphs():
