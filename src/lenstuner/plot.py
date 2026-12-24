@@ -15,13 +15,14 @@ from collections.abc import Callable
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.ticker import NullFormatter
+from matplotlib.ticker import MaxNLocator, NullFormatter
 
 from lenstuner import chart, settings, summary
 from lenstuner.profile import Profile
 
 SMOOTH_LABEL = "Smoothed"      # the legend's name for the fitted line
 SMOOTH_SAMPLES = 200           # points the fitted line is drawn through
+TICK_STEPS = [1, 2, 5, 10]     # a linear setting's ticks are these apart, times ten to a power
 
 
 class PlotError(ValueError):
@@ -217,9 +218,10 @@ def figure(profiles: list[Profile], metric: str, param: str, title: str = "", sm
     if len(points) < 2:
         raise PlotError(f"{short} versus {xlabel.lower()} needs at least two profiles with "
                         f"both; {len(points)} of {len(profiles)} have")
-    if smooth and len(points) <= smooth:
+    settings = len({x for x, _, _ in points})
+    if smooth and settings <= smooth:
         raise PlotError(f"{short} versus {xlabel.lower()}: smooth = {smooth} needs at least "
-                        f"{smooth + 1} profiles with both; {len(points)} have")
+                        f"{smooth + 1} different values of the setting; there are {settings}")
     points.sort(key=lambda t: t[0])
     xs = np.array([t[0] for t in points])
     subject = np.array([t[1] for t in points])
@@ -307,6 +309,8 @@ def figure(profiles: list[Profile], metric: str, param: str, title: str = "", sm
         ax.set_xticks(xs)
         ax.set_xticklabels([tick.format(v) for v in xs])
         ax.xaxis.set_minor_formatter(NullFormatter())
+    else:                              # ticks 1, 2 or 5 apart (times ten to a power), not 2.5
+        ax.xaxis.set_major_locator(MaxNLocator(steps=TICK_STEPS))
     ax.margins(x=0.08)
     if kind in (WIDTH, DEPTH) or from_zero:
         ax.set_ylim(0, top)

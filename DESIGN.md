@@ -32,8 +32,9 @@ writes a profile and a chart, and corrects images, stacked or not, with the prof
    kept in the profile with the others, with a linear axis labeled as given (else the name as
    words). `-smooth=degree` (1 to 6) leaves the points as dots under a polynomial of that degree
    fitted to them by least squares (`plot._smooth_line`, in the logarithm of a log axis's setting),
-   instead of straight lines joining them; it needs more points than its degree. Each is a graph
-   in `charts` and, two to a page where they fit, in the PDF on the pages after the summary page.
+   instead of straight lines joining them; it needs more distinct settings than its degree. Each
+   is a graph in `charts` and, two to a page where they fit, in the PDF on the pages after the
+   summary page.
    The first page's title, legend, summary table and warnings are also an image of their own,
    `<name>.summary.png` and `.jpg` in `charts` (`chart._summary_box`: the page's own texts and
    marks down to the table's bottom, without the graph under it), for posting.
@@ -250,7 +251,11 @@ a pool of one, so there is a single code path.
   (`measure._gaps_filled`), so a gap doesn't pull the center; the map drawn keeps them blank.
 - **Coverage and range warnings.** An uneven pool leaves gaps; the corners matter most, since
   the blur grows fastest there. A corner with fewer than 100 edges beyond ρ = 0.8, or blank areas
-  on the edge map over a tenth of the frame, give the coverage warning (see Edge map).
+  on the edge map over a tenth of the frame, give the coverage warning (see Edge map). Where the
+  light falls off past a lit circle (see Light falloff), only the lit part counts: blank areas
+  past it, where no capture can put edges, are left out, and a corner is the outer fifth of the
+  lit circle (`measure._blank_share`, `_notes`). Edges sharpest at an end frame that the range
+  warning doesn't mention get a console note (`measure._at_ends`).
   Each series' range past its nearest and farthest edges is measured at both ends, in depths of
   field (of its measured NA): from the 2nd and 98th percentiles of its edges' focus
   (`strips._spare_range`, `SeriesResult.spare_dof`). The docs advise 2 (`measure.SPARE_DOF`):

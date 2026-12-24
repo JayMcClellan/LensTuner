@@ -95,3 +95,12 @@ def test_near_top_is_read_against_the_sensors_own_levels(tmp_path):
     cfa = dng.mosaic(np.rint(1000 + hot * 15000).astype(np.uint16))
     dng.write(tmp_path / "black.dng", cfa, black=1000, white=16000)
     assert raw.near_top(tmp_path / "black.dng", 0.9) == pytest.approx(1 / 16, abs=0.005)
+
+
+def test_a_linear_dng_with_no_mosaic_is_not_checked_for_near_top(tmp_path):
+    """A DNG already demosaiced has no mosaic to read the sensor's levels from: it reads as 0
+    rather than failing."""
+    rgb = np.full((32, 48, 3), 20000, np.uint16)
+    rgb[:4] = 65000
+    dng.write(tmp_path / "linear.dng", rgb)
+    assert raw.near_top(tmp_path / "linear.dng", 0.9) == 0.0

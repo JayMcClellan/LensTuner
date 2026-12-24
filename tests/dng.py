@@ -1,5 +1,6 @@
-"""A minimal DNG writer for tests: one uncompressed Bayer (CFA) image with the tags LibRaw needs,
-so raw reading can be tested on images whose content and orientation are known."""
+"""A minimal DNG writer for tests: one uncompressed Bayer (CFA) image, or a linear (already
+demosaiced) RGB one, with the tags LibRaw needs, so raw reading can be tested on images whose
+content and orientation are known."""
 
 from __future__ import annotations
 
@@ -35,17 +36,22 @@ def _rational(values, signed=False):
 def write(path: str | Path, cfa: np.ndarray, pattern: str = "RGGB", black: int = 0,
           white: int = 65535, orientation: int = 1, color_matrix=XYZ_TO_SRGB,
           neutral=(1.0, 1.0, 1.0)) -> None:
-    """Write `cfa` ((h, w) uint16) as a DNG. `orientation` is the TIFF/EXIF tag (1 level,
-    3 upside down, 6 and 8 on its side)."""
-    h, w = cfa.shape
+    """Write `cfa` ((h, w) uint16) as a DNG, or (h, w, 3) as a linear DNG with no mosaic.
+    `orientation` is the TIFF/EXIF tag (1 level, 3 upside down, 6 and 8 on its side)."""
+    h, w = cfa.shape[:2]
+    linear = cfa.ndim == 3
     data = np.ascontiguousarray(cfa.astype("<u2")).tobytes()
     model = b"LensTuner test\0"
     entries = [
-        (254, LONG, [0]), (256, LONG, [w]), (257, LONG, [h]), (258, SHORT, [16]),
-        (259, SHORT, [1]), (262, SHORT, [32803]), (271, ASCII, list(b"LensTuner\0")),
+        (254, LONG, [0]), (256, LONG, [w]), (257, LONG, [h]),
+        (258, SHORT, [16] * (3 if linear else 1)),
+        (259, SHORT, [1]), (262, SHORT, [34892 if linear else 32803]),
+        (271, ASCII, list(b"LensTuner\0")),
         (272, ASCII, list(model)), (273, LONG, [0]), (274, SHORT, [orientation]),
-        (277, SHORT, [1]), (278, LONG, [h]), (279, LONG, [len(data)]), (284, SHORT, [1]),
-        (33421, SHORT, [2, 2]), (33422, BYTE, [_COLORS[c] for c in pattern]),
+        (277, SHORT, [3 if linear else 1]), (278, LONG, [h]), (279, LONG, [len(data)]),
+        (284, SHORT, [1]),
+        *([] if linear else [(33421, SHORT, [2, 2]),
+                             (33422, BYTE, [_COLORS[c] for c in pattern])]),
         (50706, BYTE, [1, 4, 0, 0]), (50708, ASCII, list(model)), (50714, LONG, [black]),
         (50717, LONG, [white]), (50721, SRATIONAL, _rational(color_matrix)),
         (50728, RATIONAL, _rational(neutral)), (50778, SHORT, [21]),

@@ -7,7 +7,7 @@ from pypdf import PdfReader
 from synth import apply_ca as synth_ca
 from synth import corner_difference, make_focus_series
 
-from lenstuner import brightness, chart, io, measure, settings
+from lenstuner import blur, brightness, chart, io, measure, settings
 from lenstuner.cli import main
 from lenstuner.profile import CaModel
 
@@ -443,6 +443,44 @@ def test_a_short_focus_range_says_how_many_steps_to_add_at_which_end():
     assert short(series(0.95, 3.0, dof_frames=0.9), 1.5).endswith(
         "at least 1 more step at the nearest end")
     assert short(series(0.0, 0.0), None) is None                            # no step given
+
+
+def test_the_end_frame_note_is_given_when_the_range_warning_is_not():
+    """Edges sharpest at an end frame are said in the range warning when it is given, and
+    otherwise (no step given, or range enough) in a note of their own."""
+    from types import SimpleNamespace
+
+    r = SimpleNamespace(name="target1", frames=30, spare_dof=(3.0, 3.0), at_ends=0.3,
+                        dof_frames=4.0)
+    assert measure._short_range(r, None) is None                    # no step: no range warning
+    assert measure._at_ends(r).startswith("target1: 30% of the strong edges are sharpest")
+    assert measure._at_ends(SimpleNamespace(name="t", frames=30, at_ends=0.01)) is None
+    assert measure._at_ends(SimpleNamespace(name="t", frames=1, at_ends=0.5)) is None
+
+
+def test_a_dark_rim_past_the_lit_circle_is_not_counted_as_missing_edges():
+    """Past the lit circle no capture can give edges: the blank share is of the lit part only,
+    and a corner is the outer part of the lit circle, not of the frame."""
+    w, h, cell = 400, 300, 10
+    gy, gx = np.meshgrid((np.arange(30) + 0.5) * cell, (np.arange(40) + 0.5) * cell,
+                         indexing="ij")
+    rho = np.hypot(gx - (w - 1) / 2, gy - (h - 1) / 2) / np.hypot((w - 1) / 2, (h - 1) / 2)
+    s2 = np.where(rho <= 0.7, 1.0, np.nan)                  # edges everywhere the light reaches
+    edge_map = (s2, None, cell, np.zeros_like(s2, bool))
+    assert measure._blank_share(edge_map, w, h, None) > 0.2              # the rim, if all lit
+    assert measure._blank_share(edge_map, w, h, 0.7) == pytest.approx(0.0, abs=0.01)
+    # edges out to rho 0.68 in every quadrant: the corners of a circle lit to 0.7 are covered
+    ang = np.linspace(0, 2 * np.pi, 4000, endpoint=False)
+    rr = np.tile([0.62, 0.68], 2000)
+    half = np.hypot((w - 1) / 2, (h - 1) / 2)
+    x, y = (w - 1) / 2 + rr * half * np.cos(ang), (h - 1) / 2 + rr * half * np.sin(ang)
+    edges = blur.Edges(x, y, np.ones_like(x), np.zeros_like(x), np.ones_like(x))
+    _, bare = measure._notes(edges, [], w, h, object(), 0.7)
+    assert bare == []
+    _, bare = measure._notes(edges, [], w, h, object(), None)            # the frame's corners
+    assert len(bare) == 4
+    words = measure._coverage(0.2, [], vignetted=True)
+    assert "20% of the lit part of the frame" in words
 
 
 def test_whites_near_the_top_warn_and_clipped_ones_warn_only_of_clipping(tmp_path):

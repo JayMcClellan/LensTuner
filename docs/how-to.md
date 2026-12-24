@@ -569,7 +569,8 @@ when the points are close together. Add `-smooth=3` (or `smooth = 3` in `chart.c
 instead a smooth curve fitted to all the points, with the points themselves still shown as dots.
 The number is the curve's degree: 1 is a straight line, 2 a parabola, 3 a cubic, up to 6. A
 higher degree follows the points more closely but may wiggle between them; 2 or 3 suits most
-sweeps. It needs more profiles than its degree, and applies to all the plots in the chart.
+sweeps. It needs more different values of the setting than its degree, and applies to all the
+plots in the chart.
 
 ## Next
 

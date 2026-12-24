@@ -432,6 +432,8 @@ def measure(inputs: list[Path], mag: float | None, pixel_um: float,
         short = _short_range(r, signed_step, na_lost=not fits)
         if short:
             warnings.append(short)
+        elif note := _at_ends(r):
+            notes.append(note)
     fc = None
     sets = []
     for r in results:
@@ -449,12 +451,11 @@ def measure(inputs: list[Path], mag: float | None, pixel_um: float,
             if mono:                           # no colors to come to focus apart
                 for k in ("red_um", "blue_um"):
                     profile.focus.pop(k, None)
-    more, bare = _notes(edges, reports, w, h, fit)
+    more, bare = _notes(edges, reports, w, h, fit, reach)
     edge_map = None
     if profile.mtf50 is not None:
         edge_map = _profile_map(profile_sets, profile, w, h, EDGE_MAP_LENGTH * np.hypot(w, h))
-        s2_map, _, _, outside = edge_map
-        sparse = _coverage(float(np.mean(~np.isfinite(s2_map) | outside)), bare)
+        sparse = _coverage(_blank_share(edge_map, w, h, reach), bare, reach is not None)
         if sparse:
             warnings.append(sparse)
     else:
@@ -838,10 +839,21 @@ def _short_range(r: series.SeriesResult, signed_step: float | None, na_lost: boo
             f"Capture {said}")
 
 
-def _notes(edges: blur.Edges, reports: list[SeriesReport], w: int, h: int, fit
-           ) -> tuple[list[str], list[str]]:
+def _at_ends(r: series.SeriesResult) -> str | None:
+    """The note for a series with more than END_SHARE of its strong edges sharpest at an end
+    frame (left out), for when the range warning (`_short_range`), which says the same, isn't
+    given: without `step_um`, or with enough range for the NA and the focus graphs."""
+    if r.frames <= 1 or r.at_ends <= END_SHARE:
+        return None
+    return (f"{r.name}: {100 * r.at_ends:.0f}% of the strong edges are sharpest at the end of the "
+            "series, so their best focus may lie beyond; they are left out")
+
+
+def _notes(edges: blur.Edges, reports: list[SeriesReport], w: int, h: int, fit,
+           reach: float | None = None) -> tuple[list[str], list[str]]:
     """What the edges' coverage says: notes for the console (a series that added no edges), and
-    the corners with fewer than MIN_CORNER_EDGES edges beyond CORNER_RHO, for `_coverage`."""
+    the corners with fewer than MIN_CORNER_EDGES edges beyond CORNER_RHO of the lit circle
+    (`reach`, rho: the frame's corners when all of it is lit), for `_coverage`."""
     notes = []
     for r in reports:
         if r.edges == 0 and len(reports) > 1:
@@ -850,7 +862,7 @@ def _notes(edges: blur.Edges, reports: list[SeriesReport], w: int, h: int, fit
         return notes, []
     rho, _ = blur._geometry(edges, w, h)
     right, below = edges.x > (w - 1) / 2, edges.y > (h - 1) / 2
-    far = rho > CORNER_RHO
+    far = rho > CORNER_RHO * (1.0 if reach is None else min(reach, 1.0))
     bare = [corner for corner, sel in (("top left", ~right & ~below), ("top right", right & ~below),
                                         ("bottom left", ~right & below),
                                         ("bottom right", right & below))
@@ -858,16 +870,32 @@ def _notes(edges: blur.Edges, reports: list[SeriesReport], w: int, h: int, fit
     return notes, bare
 
 
-def _coverage(blank: float, bare: list[str]) -> str | None:
-    """The warning for poor edge coverage: more than MAX_BLANK_SHARE of the frame blank on the edge
-    map (the share `blank`, where too few edge profiles lie near to measure the blur), or corners
-    with too few edges (`bare`); None when neither."""
+def _blank_share(edge_map, w: int, h: int, reach: float | None) -> float:
+    """The share of the lit part of the frame (inside `reach`, rho: all of it if None) that is
+    blank on the edge map (`_profile_map`): too few edge profiles near to measure the blur, or
+    outside the edges' hull. Past the lit circle there are no edges to measure, whatever is
+    captured, so it isn't counted."""
+    s2_map, _, cell, outside = edge_map
+    blank = ~np.isfinite(s2_map) | outside
+    if reach is None:
+        return float(np.mean(blank))
+    gh, gw = blank.shape
+    y, x = np.meshgrid((np.arange(gh) + 0.5) * cell, (np.arange(gw) + 0.5) * cell, indexing="ij")
+    lit = _inside(x.ravel(), y.ravel(), w, h, reach).reshape(gh, gw)
+    return float(np.mean(blank[lit])) if lit.any() else 0.0
+
+
+def _coverage(blank: float, bare: list[str], vignetted: bool = False) -> str | None:
+    """The warning for poor edge coverage: more than MAX_BLANK_SHARE of the frame (of its lit
+    part, if `vignetted`) blank on the edge map (the share `blank`, where too few edge profiles
+    lie near to measure the blur), or corners with too few edges (`bare`); None when neither."""
     if blank <= MAX_BLANK_SHARE and not bare:
         return None
     corners = (" and ".join([", ".join(bare[:-1]), bare[-1]] if len(bare) > 1 else bare)
                + " corner" + "s" * (len(bare) > 1))
     if blank > MAX_BLANK_SHARE:
-        where = f"edges are missing from {100 * blank:.0f}% of the frame" + (
+        frame = "the lit part of the frame" if vignetted else "the frame"
+        where = f"edges are missing from {100 * blank:.0f}% of {frame}" + (
             f", including the {corners}" if bare else "")
     else:
         where = f"edges are missing near the {corners}"
