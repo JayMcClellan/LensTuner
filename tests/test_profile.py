@@ -14,7 +14,7 @@ def _profile():
          "B": pf.CaModel(0.361, 0.946, 0.149, 0.32)},
         pf.BlurField((2.53, 1.2, 8.0), (2.53, 0.5, 2.0), 0.97, (0.1, -0.2), 0.95),
         pf.BlurField((3.9, 1.5, 9.0), (3.9, 0.7, 2.5), 0.97, (0.1, -0.2), 1.05),
-        [(0.1, 1.6, 1.6), (0.9, 3.0, 2.0)],
+        [(0.1, 1.6), (0.9, 3.0)],
         ca_bins=[(0.2, -0.3, 0.1), (0.8, -1.0, 0.6)],
     )
 
@@ -55,7 +55,7 @@ def test_round_trip(tmp_path):
 def test_the_file_is_in_real_units_on_the_sensor(tmp_path):
     p = _profile()
     d = p.to_dict()
-    assert d["format"] == "lenstuner-profile/2" and d["made_by"].startswith("LensTuner ")
+    assert d["format"] == "lenstuner-profile/3" and d["made_by"].startswith("LensTuner ")
     assert d["measured_on"] == {"sensor_mm": 35.64, "pixel_um": 35.64e3 / 8192, "width_px": 8192,
                                 "height_px": 4320}
     assert d["radius_mm"] == pytest.approx(p.half_diagonal_px * PITCH / 1000)
@@ -63,8 +63,7 @@ def test_the_file_is_in_real_units_on_the_sensor(tmp_path):
     assert d["blur"]["sigma2_radial_um2"][0] == pytest.approx(2.53 * PITCH**2)
     assert d["blur"]["max_radius_mm"] == pytest.approx(0.97 * d["radius_mm"])
     assert d["blur"]["diffraction_sigma_um"] == pytest.approx(0.95 * PITCH)
-    assert d["chart"]["blur_bins"][0] == pytest.approx([0.1 * d["radius_mm"], 1.6 * PITCH,
-                                                        1.6 * PITCH])
+    assert d["chart"]["blur_bins"][0] == pytest.approx([0.1 * d["radius_mm"], 1.6 * PITCH])
     assert d["chart"]["ca_bins"][1] == pytest.approx([0.8 * d["radius_mm"], -1.0 * PITCH,
                                                       0.6 * PITCH])
     rest = {k: v for k, v in d.items() if k != "measured_on"}    # the pitch is the sensor's
@@ -136,7 +135,7 @@ def test_bad_files(tmp_path):
     d = _profile().to_dict()
     d["format"] = "other-profile/1"
     (tmp_path / "b.json").write_text(json.dumps(d), encoding="utf-8")
-    with pytest.raises(pf.ProfileError, match="not a lenstuner-profile/2"):
+    with pytest.raises(pf.ProfileError, match="not a lenstuner-profile/3"):
         pf.load(tmp_path / "b.json")
     del d["lateral_ca"]
     d["format"] = pf.FORMAT

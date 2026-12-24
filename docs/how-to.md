@@ -45,6 +45,19 @@ are unknown or uneven, such as turning a lens's focus ring, leave `step_um` out 
 Focus Steps below). Where the whole target is in focus at once, a single image can be used
 instead (see Single Images below), but LensTuner will measure fewer results from it.
 
+**Checklist** (each is explained below):
+- Save raw files (or 16-bit TIFF), with no sharpening and the camera's flattest picture style.
+- Turn off image stabilization.
+- Set the exposure by hand: the target's light areas bright, without saturating. Keep it the
+  same when comparing setups.
+- Use a remote or delayed release, so pressing the button doesn't shake the camera.
+- Light the target evenly, with well-diffused light.
+- Cover the whole focus range, with 2 depths of field to spare beyond the nearest and farthest
+  parts of the target: every edge should look clearly soft in the first and last frames.
+- Step about a quarter of the depth of field per frame.
+- Capture enough series, moving and turning the target between them, to put edges over most of
+  the frame.
+
 - **Camera Raw** A camera's raw files (DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2 etc.) can be
 measured directly. Each frame is developed with a default demosaic, the camera's white balance
 and sRGB primaries, in linear light. With raw and non-raw files in one folder, only the raw
@@ -70,13 +83,24 @@ significantly change the results but will take longer to process. A step much la
 DOF/2 loses edges, and reads the blur low. For more info about DOF, see:
 https://zerenesystems.com/cms/stacker/docs/tables/macromicrodof
 - **Focus Range** Every part of the target, corners and center, should come into focus within
-the series, with at least 2 depths of field to spare beyond the first and last of them (8 steps
-at DOF/4). If the target is tilted or the field is curved, the corners come into focus well
-apart, and at a wide aperture that can be many depths of field: check the corners in live view,
-and level the target to the sensor to keep the range short. LensTuner measures the NA from
-how the edges blur over the spare frames, which needs a target with sharp edges, such as a
-chrome checkerboard. Less sharp targets may give inaccurate NA results, but are still useful for
-comparisons between different optical setups.
+the series, with 2 depths of field to spare beyond the first and last of them (8 steps at
+DOF/4). LensTuner measures the NA from how the edges blur over the spare frames, so spare frames
+are worth their cost, which is only time.
+  - *Plan the range:* in live view, find where the nearest part of the target first comes into
+    focus and where the farthest part last goes out of focus, checking the center and the
+    corners. Start and end the series 2 depths of field beyond those.
+  - *Check the capture:* in the first and last frames, every edge should look clearly soft,
+    everywhere in the frame. If any part looks sharp in an end frame, extend the series there.
+  - *The minimum:* 1 depth of field to spare at each end. With less, the NA and the focus graphs
+    may not be measured, and LensTuner warns. It also warns with less than 2 when the short range
+    cost something: the NA couldn't be measured, or edges sharpest at an end frame were left out.
+
+  If the target is tilted or the field is curved, the corners come into focus well apart, and at
+  a wide aperture that can be many depths of field: level the target to the sensor to keep the
+  range short. A small tilt doesn't affect the results, so the target needn't be precisely
+  aligned. The NA needs a target with sharp edges, such as a chrome checkerboard. Less sharp
+  targets may give inaccurate NA results, but are still useful for comparisons between different
+  optical setups.
 - **X-Y Alignment** LensTuner aligns frames to compensate for small X-Y shifts from one frame to the
 next, but not rotation. It also compensates for apparent changes in magnification due to changing
 the focus distance.
@@ -88,9 +112,21 @@ slightly to the measured blur.
 Put each series' frames in a folder called `target1`, `target2` etc., one folder per series,
 within one folder for a given lens measurement:
 
-    C:/example/M_Plan_APO_10x/target1/
-    C:/example/M_Plan_APO_10x/target2/
-    C:/example/M_Plan_APO_10x/target3/
+```text
+M_Plan_APO_10x/
+├── lenstuner.cfg        the settings (written as a template the first time)
+├── light/               optional: light image(s), for the illumination
+│   └── image1.tif
+├── target1/             a focus series, its frames in focus order
+│   ├── image10.tif
+│   ├── image11.tif
+│   └── ...
+└── target2/             another series, with the target moved and turned
+    ├── image60.tif
+    └── ...
+```
+
+A series' frames may also sit in a `frames` folder inside its `target` folder.
 
 All of the series for a given lens measurement should use the same lens and camera settings, and
 step size. Only the position of the target within the field of view should vary from one series
@@ -114,25 +150,22 @@ because the blur then reads low. As with single images, the aperture (`na`,
 axial CA, astigmatism, field curvature or depth of field results. It is also an option for a
 series whose step is known, if you want a simpler report. The command line says "no step given".
 
-**Multiple Series** If the target's features are coarse, or it doesn't fill the frame, capture
-several series, moving the target between them. LensTuner combines the edges of all the series as
-if they came from one series of a finer target. With a target that doesn't fill the frame, the
-field curvature may be less accurate. As a guide, by how many checkers (or other features) fit
+**Multiple Series** If the target's features are coarse, or it is small and doesn't fill the frame,
+capture several series, moving the target between them. LensTuner combines the edges of all the
+series as if they came from one series of a finer target. With a target that doesn't fill the frame,
+the field curvature may be less accurate. As a guide, by how many checkers (or other features) fit
 across the frame's width:
 
 | Features across the frame | Series |
 |---|---|
-| 8 or more | 1-2 (a second one, rotated, adds edge directions) |
+| 8 or more | 1-2 |
 | 4-7 | 5 |
 | 2-3 | 7 |
 | fewer than 2 | 10 |
 
-For each series:
-- Rotate the target to an angle at least 5° away from horizontal, vertical and 45°. For a first
-series, about 30 to 40° (along the frame's diagonal) is best: toward the corners the edges then
-face both along and across the radius, which is what measuring astigmatism there needs. Use
-other angles for further series.
-- Move it to a random position. Random moves fill the gaps between edges by themselves.
+For each series, move the target to a new position and turn it a little, so that between them
+the series put edges over most of the frame. Random moves fill the gaps between edges by
+themselves. There is no need to align the target at any particular angle or to avoid any angles.
 
 ## 3. Capture a light image (optional)
 
@@ -235,15 +268,33 @@ Anything misspelled, missing or out of range stops LensTuner with a message nami
 
 ## 5. Results
 
-LensTuner writes its results in the measurement folder, named after it (`M_Plan_APO_10x` here):
+LensTuner writes its results in the measurement folder, named after it (`M_Plan_APO_10x` here).
+What it adds is in bold:
+
+<pre>
+M_Plan_APO_10x/
+├── <b>charts/</b>                      <b>each graph of the report, as PNG and JPG</b>
+├── lenstuner.cfg
+├── <b>M_Plan_APO_10x.chart.pdf</b>     <b>the report</b>
+├── <b>M_Plan_APO_10x.profile.json</b>  <b>the optic profile</b>
+├── light/
+├── target1/
+│   ├── <b>strips/</b>                  <b>the edge data read from the series</b>
+│   ├── image10.tif
+│   └── ...
+└── target2/
+    ├── <b>strips/</b>
+    └── ...
+</pre>
 
 - `M_Plan_APO_10x.profile.json` The optic profile, used for image correction and comparison
 charts. It also records the settings used.
 - `M_Plan_APO_10x.chart.pdf` The report as a letter-size PDF.
 - `charts/` Each graph of the report as a PNG, and also as a smaller JPG of at most 1024 px on a side and 300 KB.
 
-It also prints the main results, with notes and warnings. For "The blur reads sharper than the
-predicted diffraction limit", see [Blur below the diffraction limit](#blur-below-the-diffraction-limit).
+It also prints the main results, with notes and warnings; the warnings are also on the report's
+first page. For what they mean and what to do, see
+[Troubleshooting measurements](#troubleshooting-measurements).
 
 LensTuner keeps the edge data it reads from each series in a `strips` folder in the series'
 folder. Measuring the same series again reads those instead of the frames, and is faster.
@@ -294,10 +345,13 @@ the same blur in the camera's pixels. As a single point, it compares between sen
 - **Lateral Chromatic Aberration** At 0.7 field, in µm at the subject, with its percentage of the
 blur there. A fringe much smaller than the blur doesn't show.
 
-Under the table may appear warnings that change how the results read: an NA or
-magnification that couldn't be measured (so the nominal one is used), blur that couldn't be
-measured, too few samples for the focus graphs, and blur that reads more than 5% sharper than the
-predicted diffraction limit (see [Blur below the diffraction limit](#blur-below-the-diffraction-limit)).
+Under the table may appear warnings that change how the results read or say how to capture
+better: an NA or magnification that couldn't be measured (so the nominal one is used), blur that
+couldn't be measured, too few samples for the focus graphs, a focus range too short, whites
+clipped or close to clipping, too few edges in parts of the frame, and blur that reads more than
+5% sharper than the predicted diffraction limit (see
+[Blur below the diffraction limit](#blur-below-the-diffraction-limit)). For what to do about
+each, see [Troubleshooting measurements](#troubleshooting-measurements).
 
 ### Graphs
 The horizontal scale of each graph represents an image circle diameter, with the center of the image
@@ -314,8 +368,8 @@ is also known as Resolving Power. A perfect lens gives 0.62 λ/NA, the Rayleigh 
 manufacturers quote, drawn as the Diffraction Limit line at the nominal NA. Each edge is measured in
 luminance (combined red, green, blue) at best focus, from a smooth fit to where all the edges come
 into focus, much as a focus stacker selects each area's sharpest frame. So it is a good estimate of
-the smallest feature that will be visible with reasonable contrast in a focus-stacked image. The
-graph shows the worse of the two edge directions (around the center and toward it).
+the smallest feature that will be visible with reasonable contrast in a focus-stacked image. Each
+dot is the blur of all the edges at that distance from the center, in every direction.
 
 ![Blur graph](images/MT5X_TTL200.blur.jpg)
 
@@ -351,8 +405,8 @@ limit" only when the Blur graph's curve falls more than 5% below the line. Some 
   more when narrower. A diffuser close behind the target, wide enough to fill a cone two or
   three times the lens's, makes it negligible.
 - **Clipped whites.** A white cut off at the camera's top value makes edges steeper. LensTuner
-  warns when many pixels of a series sit at the brightest value; use less light or a shorter
-  exposure.
+  warns when many pixels of a series sit at the brightest value, or come close to the top the
+  camera or file can hold; use less light or a shorter exposure.
 - **Measurement error.** A blur measurement is good to a few percent at best, and very soft edges
   are harder to measure than sharp ones. For this reason the line is best read as a guide. Results
   for different setups measured the same way compare more reliably than any one against the line.
@@ -401,10 +455,51 @@ given at the top right as a share of the half-diagonal. A sweet spot well off th
 (the gray crosshairs) may mean a decentered lens, but where the blur hardly varies across the
 frame, it means little.
 
-The bottom half shows every edge, colored by its own blur on the same scale as the map. If it shows substantial areas of the image without edges, then it may be helpful
-to capture one or more additional series with the target edges covering the gaps.
+The bottom half shows every edge, colored by its own blur on the same scale as the map.
 
 ![Edge map](images/MT5X_TTL200.edges.jpg)
+
+Where too few edges lie near a place to measure the blur, the map leaves it blank. When the
+blank areas cover more than a tenth of the frame, or a corner has too few edges, the report warns
+of it, on its first page and under the edge maps. The blur there is then estimated from the rest
+of the frame. Two examples:
+
+A coarse target captured in too few series leaves large blank areas between its edges. Capture
+more series, moving the target so its edges cross the blank areas.
+
+![Edge map with large blank areas](images/edges_sparse.jpg)
+
+Here the target fills the frame, but two corners have no edges. Typically the focus range didn't
+reach 2 depths of field beyond the nearest and farthest parts of a tilted target, so the edges
+there never came into focus. Extend the focus range.
+
+![Edge map with bare corners](images/edges_corners.jpg)
+
+### Troubleshooting measurements
+What the report shows, its likely causes, and what to do:
+
+- **The blur reads sharper than the predicted diffraction limit.** See
+  [Blur below the diffraction limit](#blur-below-the-diffraction-limit).
+- **The NA couldn't be measured, or reads far below nominal.** Too few edges near the center came
+  into focus (for example a single view of a target smaller than the frame, with blank areas in
+  it), the focus range doesn't reach 2 depths of field past them, or `step_um` is wrong in size or
+  sign. Capture more series or a longer range, and check `step_um`.
+- **The focus range is too short.** The warning says how many more steps to capture, and at which
+  end (the nearest or the farthest), to reach 2 depths of field beyond the target's focus. See
+  Focus Range in [section 2](#2-capture-focus-series-or-single-images) for planning and checking
+  the range.
+- **Edges are missing from part of the frame.** See the blank areas on the edge map, above:
+  capture more series with the target moved so its edges cover them, or extend the focus range if
+  the corners never came into focus.
+- **The white is clipped, or close to clipping.** Use less light or a shorter exposure.
+- **The focus steps are coarse.** Use a smaller step: about a quarter of the depth of field.
+- **The checkerboard's squares couldn't be measured.** At least one whole square must be in some
+  series, with both pairs of its sides; the board needn't fill the frame. Check that
+  `grid_square_mm` is right.
+- **Too few sharp edges, or too few clean edge profiles.** Check the focus range, the lighting and
+  how much of the frame the target covers.
+- **Results differ between setups.** Keep the exposure the same, change one thing at a time, and
+  measure every setup with the same version of LensTuner.
 
 ## 6. Comparison Charts
 
@@ -468,6 +563,14 @@ a number of your own from the `[params]` section of `lenstuner.cfg` (see
 ```
 lenstuner -chart -output=infinity -plot=lateral_ca:infinity_mm a.profile.json b.profile.json
 ```
+
+**Smoothing the plot line.** Measurements scatter a little, so a line joining every point can zigzag
+when the points are close together. Add `-smooth=3` (or `smooth = 3` in `chart.cfg`) to draw
+instead a smooth curve fitted to all the points, with the points themselves still shown as dots.
+The number is the curve's degree: 1 is a straight line, 2 a parabola, 3 a cubic, up to 6. A
+higher degree follows the points more closely but may wiggle between them; 2 or 3 suits most
+sweeps. It needs more different values of the setting than its degree, and applies to all the
+plots in the chart.
 
 ## Next
 

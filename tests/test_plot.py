@@ -1,6 +1,7 @@
 import dataclasses
 
 import matplotlib
+import numpy as np
 import pytest
 from test_chart import _profile, _with_focus
 
@@ -55,6 +56,34 @@ def test_a_plot_draws_its_points_in_order_and_needs_two_profiles():
         plot.figure(lenses, "center_blur", "grid_square_mm")
 
 
+def test_a_smoothed_plot_leaves_the_points_as_dots_under_a_fitted_polynomial():
+    """With smooth = degree, the points are drawn as dots and the line is the polynomial of that
+    degree fitted to them, across the points."""
+    fs = np.array([3.0, 4.0, 6.0, 8.0, 10.0])
+    mags = 2.0 + (fs - 6.0) ** 2 / 4                       # a parabola in the setting
+    lenses = [_lens(f, mag=m) for f, m in zip(fs, mags, strict=True)]
+    fig = plot.figure(lenses, "magnification", "f_number", smooth=2)
+    ax = fig.axes[0]
+    dots, line = ax.lines[0], ax.lines[1]
+    assert np.allclose(dots.get_ydata(), mags)
+    # the f-number's axis is logarithmic, so the fit is in its logarithm: near, not through
+    assert np.interp(6.0, line.get_xdata(), line.get_ydata()) == pytest.approx(2.0, abs=0.3)
+    assert dots.get_linestyle() == "None" and dots.get_marker() == "o"
+    assert line.get_marker() in ("None", "", None) and len(line.get_xdata()) == plot.SMOOTH_SAMPLES
+    assert line.get_xdata()[0] == pytest.approx(3.0) and line.get_xdata()[-1] == pytest.approx(10.0)
+    assert plot.SMOOTH_LABEL in [t.get_text() for t in ax.get_legend().get_texts()]
+    matplotlib.pyplot.close(fig)
+    # on a logarithmic axis the fit is in the logarithm: a straight line there stays straight
+    xs, ys = plot._smooth_line(np.array([2.0, 4.0, 8.0]), np.array([1.0, 2.0, 3.0]), 1, True)
+    assert np.allclose(ys, 1.0 + np.log2(xs / 2.0))
+    with pytest.raises(plot.PlotError, match="smooth = 3 needs at least 4 different values"):
+        plot.figure(lenses[:3], "center_blur", "f_number", smooth=3)
+    # four profiles, but only two settings, two runs at each: too few for a cubic
+    twice = [_lens(f, mag=m) for f in (4.0, 8.0) for m in (2.0, 2.1)]
+    with pytest.raises(plot.PlotError, match="there are 2"):
+        plot.figure(twice, "magnification", "f_number", smooth=3)
+
+
 def test_the_chart_command_checks_its_plot_option(tmp_path):
     (tmp_path / "a.profile.json").write_bytes(b"x")
     assert main(["-chart", "-plot=center_blur", str(tmp_path / "a.profile.json")]) == 2
@@ -62,6 +91,14 @@ def test_the_chart_command_checks_its_plot_option(tmp_path):
         parse(["-chart", "-plot=center_blur:f-stop", str(tmp_path / "a.profile.json")])
     assert parse(["-chart", "-plot=center_blur:f_number",
                   str(tmp_path / "a.profile.json")]).options["plot"] == "center_blur:f_number"
+    assert parse(["-chart", "-plot=center_blur:f_number", "-smooth=3",
+                  str(tmp_path / "a.profile.json")]).options["smooth"] == 3
+    for bad, words in (("-smooth=0", "at least 1"), ("-smooth=7", "at most 6"),
+                       ("-smooth=2.5", "whole number")):
+        with pytest.raises(UsageError, match=words):
+            parse(["-chart", "-plot=center_blur:f_number", bad, str(tmp_path / "a.profile.json")])
+    with pytest.raises(UsageError, match="give -plot"):
+        parse(["-chart", "-smooth=3", str(tmp_path / "a.profile.json")])
 
 
 def test_the_plots_follow_the_first_page_and_come_before_the_other_graphs():
@@ -156,6 +193,21 @@ def test_a_params_entry_of_the_profiles_can_be_plotted():
     lenses[1].settings["params"]["infinity_mm"].pop("label", None)
     fig = plot.figure(lenses, "center_blur", "infinity_mm")                # none given: its name
     assert fig.axes[0].get_xlabel() == "Infinity mm"
+    matplotlib.pyplot.close(fig)
+
+
+def test_a_linear_settings_ticks_are_1_2_or_5_apart():
+    """A sweep from 29 to 48 gets ticks a round step apart (not 2.5, whose labels such as 27.5
+    crowd the scale's units in the corner)."""
+    lenses = []
+    for mm in range(29, 49):
+        p = _lens(8.0)
+        p.settings = {"f_number": 8.0, "params": {"extension": {"value": float(mm)}}}
+        lenses.append(p)
+    fig = plot.figure(lenses, "center_blur", "extension")
+    ticks = fig.axes[0].get_xticks()
+    gap = float(np.diff(ticks)[0])
+    assert gap / 10 ** np.floor(np.log10(gap)) in (1, 2, 5)
     matplotlib.pyplot.close(fig)
 
 

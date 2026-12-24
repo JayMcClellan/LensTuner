@@ -26,6 +26,7 @@ series keeps is per edge.
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -54,13 +55,17 @@ IMAGE_SUFFIXES = (".tif", ".tiff", ".png", ".exr", ".jpg", ".jpeg", ".heic", ".h
 #: the images, which skip them. (The chart's images go in a charts folder.)
 OUTPUT_MARKS = (".corrected", ".ca", ".blur", ".light", ".chart", ".edges")
 CLIPPED = 0.005             # this share of a frame's pixels at its brightest value is clipping
+NEAR_TOP = 0.9              # ... and this share as close as this to the top it can hold is near
 MONOCHROME = 0.01           # R and B this close to G (of its brightest) are one color
 CORNER_RHO = 0.8            # an edge this far out (of the half-diagonal) is near a corner
 MIN_CORNER_EDGES = 100      # fewer edges than this near a corner and it is reported bare (one
 #                             every few px along an edge: 100 is a few hundred px of edge)
+MAX_BLANK_SHARE = 0.1       # more of the frame than this blank on the edge map: warn
 COARSE_FOCUS = 1.0          # edges in focus for fewer frames than this: the steps are too coarse
 END_SHARE = 0.02            # more of a series' edges than this sharpest at an end frame: say so
-OFF_FOCUS_SHARE = 0.05      # ... or focused far from the strongest edges around them
+SPARE_DOF = 2.0             # depths of field a series should reach past its edges' focus...
+MIN_SPARE_DOF = 1.0         # ... and under this at an end, or under that when it cost the NA or
+#                             edges at an end frame, warn
 EDGE_MAP_LENGTH = 1 / 24    # the edge map's smoothing length, as a share of the frame's diagonal
 EDGE_MAP_CELLS = 8          # grid cells per smoothing length
 EDGE_MAP_MIN_PROFILES = 100  # edge profiles within about a smoothing length for the map to show
@@ -106,7 +111,9 @@ def frames_of(folder: Path) -> list[Path]:
 
 
 def names(inputs: list[Path]) -> list[str]:
-    """What to call each input in messages: its path from the folder that holds them all."""
+    """What to call each input in messages: its path from the folder that holds them all. A
+    series laid out as `target1/frames` is called by its series folder, `target1`."""
+    inputs = [p.parent if p.name == "frames" else p for p in inputs]
     if len(inputs) == 1:
         return [inputs[0].name]
     top = Path(os.path.commonpath([p.resolve().parent for p in inputs]))
@@ -134,6 +141,10 @@ class MeasureResult:
     field_curvature: curvature.FieldCurvature | None = None
     flat: brightness.FlatField | None = None    # the light from a flat field, if there was one
     profiles: list[mtf.EdgeProfiles] = field(default_factory=list)   # the MTF50's, with places
+    #: the edge map's blur map as `_profile_map` returns it (None: the blur wasn't measured),
+    #: made once: its blank areas are also what the coverage warning measures
+    edge_map: tuple | None = None
+    coverage: str | None = None     # the coverage warning (`_coverage`), also on the edge map page
 
     @property
     def sources(self) -> str:
@@ -187,6 +198,19 @@ def clipped(frame: Path) -> list[str]:
         if top > 0 and np.mean(plane == top) >= CLIPPED:
             found.append(color)
     return found
+
+
+def near_top(frame: Path) -> bool:
+    """Whether at least CLIPPED of the frame's pixels come within NEAR_TOP of the top the camera
+    or the file can hold: the sensor's white level for raw files (`raw.near_top`), the format's
+    top for 8 and 16-bit images (in linear light, any color). Float images (EXR, float TIFF)
+    have no fixed top, so they aren't checked: only `clipped` can tell there."""
+    if raw.is_raw(frame):
+        return raw.near_top(frame, NEAR_TOP) >= CLIPPED
+    planes, kind = io.read_rgb(frame)
+    if kind not in ("uint8", "uint16"):
+        return False
+    return any(np.mean(p[::2, ::2] >= NEAR_TOP) >= CLIPPED for p in planes)
 
 
 def _say_encoding(first: Path, say) -> None:
@@ -257,11 +281,15 @@ def measure(inputs: list[Path], mag: float | None, pixel_um: float,
     notes, warnings = [], []
     for i, label_ in zip(inputs, labels, strict=True):
         frames = frames_of(i)
-        colors = clipped(frames[len(frames) // 2])
+        middle = frames[len(frames) // 2]
+        colors = clipped(middle)
         if colors:
             warnings.append(f"{label_}: the {'/'.join(colors)} white is clipped (many pixels sit "
                             "at the brightest value), which sharpens the edges and reads as "
                             "less blur; use less light or a shorter exposure")
+        elif near_top(middle):
+            warnings.append(f"{label_}: the white is close to clipping. Use less light or a "
+                            "shorter exposure")
     if mono:
         say("images: monochrome (R, G and B alike), so no chromatic aberration is measured")
     signed_step, step_um = step_um, abs(step_um) if step_um else step_um
@@ -401,14 +429,11 @@ def measure(inputs: list[Path], mag: float | None, pixel_um: float,
         warnings.append(f"the focus steps are coarse for {', '.join(coarse)}: their edges are in "
                         f"focus for under {COARSE_FOCUS:g} frame, so the blur may read low")
     for r in results:
-        if r.at_ends > END_SHARE:
-            notes.append(f"{r.name}: {100 * r.at_ends:.0f}% of the strong edges are sharpest "
-                         "at the end of the series, so their best focus may lie beyond; they are "
-                         "left out")
-        if r.off_focus > OFF_FOCUS_SHARE:
-            notes.append(f"{r.name}: {100 * r.off_focus:.0f}% of the strong edges come into "
-                         "focus far from the strongest edges around them (dust, or something else "
-                         "that isn't the target's surface); they are left out")
+        short = _short_range(r, signed_step, na_lost=not fits)
+        if short:
+            warnings.append(short)
+        elif note := _at_ends(r):
+            notes.append(note)
     fc = None
     sets = []
     for r in results:
@@ -426,11 +451,18 @@ def measure(inputs: list[Path], mag: float | None, pixel_um: float,
             if mono:                           # no colors to come to focus apart
                 for k in ("red_um", "blue_um"):
                     profile.focus.pop(k, None)
-    more, important = _notes(edges, reports, w, h, fit)
-    profile.warnings = warnings + important
+    more, bare = _notes(edges, reports, w, h, fit, reach)
+    edge_map = None
+    if profile.mtf50 is not None:
+        edge_map = _profile_map(profile_sets, profile, w, h, EDGE_MAP_LENGTH * np.hypot(w, h))
+        sparse = _coverage(_blank_share(edge_map, w, h, reach), bare, reach is not None)
+        if sparse:
+            warnings.append(sparse)
+    else:
+        sparse = None
+    profile.warnings = warnings
     return MeasureResult(profile, fit is not None, reports, notes + more, profile.warnings,
-                         edges, fc, flat,
-                         profile_sets)
+                         edges, fc, flat, profile_sets, edge_map, sparse)
 
 
 def _flat_field(frames: list[Path], w: int, h: int, half_mm: float, say
@@ -489,9 +521,9 @@ def _smoothed(x, y, v, w, h, length):
 
 
 def _profile_map(sets: list[mtf.EdgeProfiles], prof: Profile, w: int, h: int, length: float):
-    """The blur map's sigma^2 (px^2, the worse of radial and tangential MTF50 sigma^2, nan where
-    blank), its weight (profiles within about a smoothing length), its grid's cell (px) and the
-    cells outside the edges' convex hull, on the grid `_smoothed` gives. The MTF50 is read on
+    """The blur map's sigma^2 (px^2, the MTF50 sigma^2 of all edges whichever way they face, nan
+    where blank), its weight (profiles within about a smoothing length), its grid's cell (px) and
+    the cells outside the edges' convex hull, on the grid `_smoothed` gives. The MTF50 is read on
     cells EDGE_MAP_POOL_CELLS times as wide (`mtf.local_blur`: a few thousand averaged profiles,
     not ten thousand), then interpolated to the grid; the smoothing over a length several such
     cells wide keeps nothing finer than that to lose."""
@@ -651,12 +683,13 @@ def edge_figure(res: MeasureResult, title: str = "", maps: tuple[str, ...] = EDG
     page: the blur over the frame ("blur_map"), with a circle the size of its sweet spot
     (`sweet_spot`) at its center, and every edge pixel colored by its own blur
     ("edge_pixels"), either or both, top to bottom. Positions are in mm on the sensor from the
-    center of the frame, up and right positive. The map is the blur graph's measure, the worse
-    of radial and tangential 1 / (2 MTF50), from the same edge profiles pooled by place
+    center of the frame, up and right positive. The map is the blur graph's measure, 1 / (2
+    MTF50) of all edges whichever way they face, from the same edge profiles pooled by place
     (`mtf.local_blur`), with a color bar. An edge pixel's color is its core sigma times the
     profile's ratio of MTF50 sigma to core sigma at its place and direction: where it is sharper
-    or softer than its neighbors, with no bar, since one edge has no MTF50 to read. `title`: the
-    lens's name, over the page as on the chart."""
+    or softer than its neighbors, with no bar, since one edge has no MTF50 to read. Under the
+    maps, the coverage warning if there is one (`_coverage`), the maps a little smaller to leave
+    it room. `title`: the lens's name, over the page as on the chart."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -672,13 +705,25 @@ def edge_figure(res: MeasureResult, title: str = "", maps: tuple[str, ...] = EDG
     half_w, half_h = w / 2 * mm, h / 2 * mm
 
     (fig_w, fig_h), left, top, map_w, gap, between = chart.PAGE, 0.9, 1.2, 5.4, 0.55, 1.3
-    map_h = map_w * h / w
+    # the coverage warning under the maps, as the first page shows its warnings; the maps
+    # shrink to leave it room (under the last map's axis label)
+    lines = (chart._wrap("Warning: " + res.coverage[:1].upper() + res.coverage[1:],
+                         int(map_w / (chart.WARNING_PT * 0.0078)))
+             if res.coverage and maps else [])
+    below = 0.75 + chart.WARNING_LINE_IN * len(lines) if lines else 0.0
+    map_h = min(map_w * h / w, (fig_h - top - below - 0.3 - (len(maps) - 1) * between)
+                / max(len(maps), 1))
+    map_w = map_h * w / h
     fig = plt.figure(figsize=(fig_w, fig_h), dpi=EDGE_MAP_DPI)    # the dots' resolution in a PDF
     if title:
         chart.page_heading(fig, title)
     rows = [fig_h - top - map_h - k * (between + map_h) for k in range(len(maps))]
     ax = {kind: fig.add_axes((left / fig_w, y / fig_h, map_w / fig_w, map_h / fig_h))
           for kind, y in zip(maps, rows, strict=True)}
+    if lines:
+        fig.text(left / fig_w, (rows[-1] - 0.65) / fig_h, "\n".join(lines),
+                 fontsize=chart.WARNING_PT, color=chart.WARNING_COLOR, ha="left", va="top",
+                 linespacing=chart.WARNING_LINE_IN * 72 / chart.WARNING_PT / 1.2)
     for a in ax.values():
         a.set_xlim(-half_w, half_w)
         a.set_ylim(-half_h, half_h)
@@ -719,7 +764,8 @@ def edge_figure(res: MeasureResult, title: str = "", maps: tuple[str, ...] = EDG
         ax["blur_map"].text(0, 0, "the blur couldn't be measured", ha="center", va="center")
     elif "blur_map" in ax:
         length = EDGE_MAP_LENGTH * np.hypot(w, h)
-        s2_map, weight, cell, outside = _profile_map(res.profiles, prof, w, h, length)
+        s2_map, weight, cell, outside = (res.edge_map if res.edge_map is not None
+                                         else _profile_map(res.profiles, prof, w, h, length))
         sig_map = np.sqrt(np.maximum(s2_map, 0)) * k
         # nothing beyond the outermost edges: the smoothing would carry their blur out over
         # areas with none (past a vignette's edge, say), which would read as measured
@@ -762,25 +808,96 @@ def edge_figure(res: MeasureResult, title: str = "", maps: tuple[str, ...] = EDG
     return fig
 
 
-def _notes(edges: blur.Edges, reports: list[SeriesReport], w: int, h: int, fit
-           ) -> tuple[list[str], list[str]]:
-    """What the edges' coverage says: notes for the console, and warnings that matter to reading
-    the results."""
-    notes, warnings = [], []
+def _short_range(r: series.SeriesResult, signed_step: float | None, na_lost: bool = False
+                 ) -> str | None:
+    """The warning for a series whose focus range reaches too little past its edges' focus
+    (`series.SeriesResult.spare_dof`), or None: under MIN_SPARE_DOF depths of field at an end, or
+    under SPARE_DOF when it likely cost something (the NA couldn't be measured, `na_lost`, or more
+    than END_SHARE of the edges were sharpest at an end frame and left out, which the warning
+    mentions). It says how many more steps reach SPARE_DOF at each end short of it. The ends are
+    named by distance: with a positive step the camera and target move apart, so the first frames
+    are the nearest. Only for a series with its step given."""
+    if r.frames <= 1 or r.spare_dof is None or signed_step is None:
+        return None
+    lost_ends = r.at_ends > END_SHARE
+    if min(r.spare_dof) >= (SPARE_DOF if na_lost or lost_ends else MIN_SPARE_DOF):
+        return None
+    first, last = ("nearest", "farthest") if signed_step > 0 else ("farthest", "nearest")
+    steps = [(end, math.ceil((SPARE_DOF - spare) * r.dof_frames))
+             for end, spare in zip((first, last), r.spare_dof, strict=True) if spare < SPARE_DOF]
+    steps = [s for s in steps if s[1] > 0]
+    if not steps:
+        return None
+    steps.sort(key=lambda s: s[0] != "nearest")             # the nearest end first
+    said = (f"at least {steps[0][1]} more step{'s' * (steps[0][1] != 1)} at the {steps[0][0]} "
+            "end")
+    if len(steps) > 1:
+        said += f" and {steps[1][1]} more at the {steps[1][0]}"
+    lost = (f" ({100 * r.at_ends:.0f}% of the strong edges are sharpest at an end frame, so "
+            "their focus may lie beyond it, and they are left out)" if lost_ends else "")
+    return (f"{r.name}: the focus range is too short for the NA and the focus graphs{lost}. "
+            f"Capture {said}")
+
+
+def _at_ends(r: series.SeriesResult) -> str | None:
+    """The note for a series with more than END_SHARE of its strong edges sharpest at an end
+    frame (left out), for when the range warning (`_short_range`), which says the same, isn't
+    given: without `step_um`, or with enough range for the NA and the focus graphs."""
+    if r.frames <= 1 or r.at_ends <= END_SHARE:
+        return None
+    return (f"{r.name}: {100 * r.at_ends:.0f}% of the strong edges are sharpest at the end of the "
+            "series, so their best focus may lie beyond; they are left out")
+
+
+def _notes(edges: blur.Edges, reports: list[SeriesReport], w: int, h: int, fit,
+           reach: float | None = None) -> tuple[list[str], list[str]]:
+    """What the edges' coverage says: notes for the console (a series that added no edges), and
+    the corners with fewer than MIN_CORNER_EDGES edges beyond CORNER_RHO of the lit circle
+    (`reach`, rho: the frame's corners when all of it is lit), for `_coverage`."""
+    notes = []
     for r in reports:
         if r.edges == 0 and len(reports) > 1:
             notes.append(f"{r.name}: no usable edges; it adds nothing to the measurement")
     if fit is None or len(edges) == 0:
-        return notes, warnings
+        return notes, []
     rho, _ = blur._geometry(edges, w, h)
     right, below = edges.x > (w - 1) / 2, edges.y > (h - 1) / 2
-    far = rho > CORNER_RHO
+    far = rho > CORNER_RHO * (1.0 if reach is None else min(reach, 1.0))
     bare = [corner for corner, sel in (("top left", ~right & ~below), ("top right", right & ~below),
                                         ("bottom left", ~right & below),
                                         ("bottom right", right & below))
             if np.sum(far & sel) < MIN_CORNER_EDGES]
-    if bare:
-        notes.append("few edges near the " + ", ".join(bare) + " corner" + "s" * (len(bare) > 1)
-                     + "; the blur there is extrapolated. A series with the target's edges in "
-                     + ("that corner" if len(bare) == 1 else "those corners") + " would help")
-    return notes, warnings
+    return notes, bare
+
+
+def _blank_share(edge_map, w: int, h: int, reach: float | None) -> float:
+    """The share of the lit part of the frame (inside `reach`, rho: all of it if None) that is
+    blank on the edge map (`_profile_map`): too few edge profiles near to measure the blur, or
+    outside the edges' hull. Past the lit circle there are no edges to measure, whatever is
+    captured, so it isn't counted."""
+    s2_map, _, cell, outside = edge_map
+    blank = ~np.isfinite(s2_map) | outside
+    if reach is None:
+        return float(np.mean(blank))
+    gh, gw = blank.shape
+    y, x = np.meshgrid((np.arange(gh) + 0.5) * cell, (np.arange(gw) + 0.5) * cell, indexing="ij")
+    lit = _inside(x.ravel(), y.ravel(), w, h, reach).reshape(gh, gw)
+    return float(np.mean(blank[lit])) if lit.any() else 0.0
+
+
+def _coverage(blank: float, bare: list[str], vignetted: bool = False) -> str | None:
+    """The warning for poor edge coverage: more than MAX_BLANK_SHARE of the frame (of its lit
+    part, if `vignetted`) blank on the edge map (the share `blank`, where too few edge profiles
+    lie near to measure the blur), or corners with too few edges (`bare`); None when neither."""
+    if blank <= MAX_BLANK_SHARE and not bare:
+        return None
+    corners = (" and ".join([", ".join(bare[:-1]), bare[-1]] if len(bare) > 1 else bare)
+               + " corner" + "s" * (len(bare) > 1))
+    if blank > MAX_BLANK_SHARE:
+        frame = "the lit part of the frame" if vignetted else "the frame"
+        where = f"edges are missing from {100 * blank:.0f}% of {frame}" + (
+            f", including the {corners}" if bare else "")
+    else:
+        where = f"edges are missing near the {corners}"
+    return (f"{where} (the blank areas on the edge map), so the blur there is estimated. Capture "
+            "more series with the target moved so its edges cover them")

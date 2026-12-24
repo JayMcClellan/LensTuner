@@ -30,6 +30,9 @@ def test_what_is_written_is_read_back(lenses):
     assert (cfg.title, cfg.plot, cfg.brand) == ("Lens A, then B", "center_blur:f_number,na:na",
                                                 "My brand")
     assert cfg.output == folder.resolve() / "compare" and cfg.folder == folder.resolve()
+    assert cfg.smooth == 0
+    chartcfg.write(paths, folder / "compare", plot="center_blur:f_number", smooth=3)
+    assert chartcfg.load(folder).smooth == 3
 
 
 def test_the_profiles_are_written_relative_to_the_folder_and_the_name_only_when_it_differs(lenses):
@@ -65,6 +68,10 @@ def test_profiles_may_be_given_in_full(lenses):
     ('profiles = ["../a/a.profile.json"]\nplot = "center_blur"\n', "center_blur"),
     ('profiles = ["../a/a.profile.json"]\noutput = "x/y"\n', "no folder or extension"),
     ('profiles = ["../a/a.profile.json"]\noutput = "x.pdf"\n', "no folder or extension"),
+    ('profiles = ["../a/a.profile.json"]\nplot = "na:na"\nsmooth = 0\n', "from 1 to 6"),
+    ('profiles = ["../a/a.profile.json"]\nplot = "na:na"\nsmooth = 2.5\n', "whole number"),
+    ('profiles = ["../a/a.profile.json"]\nplot = "na:na"\nsmooth = true\n', "whole number"),
+    ('profiles = ["../a/a.profile.json"]\nsmooth = 3\n', "there is no plot"),
     ('profiles = [\n', "chart.cfg"),
 ])
 def test_a_wrong_chart_cfg_is_refused_with_a_message(lenses, text, message):

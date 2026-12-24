@@ -7,7 +7,7 @@ from pypdf import PdfReader
 from synth import apply_ca as synth_ca
 from synth import corner_difference, make_focus_series
 
-from lenstuner import brightness, chart, io, measure, settings
+from lenstuner import blur, brightness, chart, io, measure, settings
 from lenstuner.cli import main
 from lenstuner.profile import CaModel
 
@@ -78,17 +78,25 @@ def test_two_halves_measure_like_the_whole_board(halves):
     assert paths == [_left(halves), _right(halves)]
     res = measure.measure(paths, 10, PITCH, 0.28, "halves", say=lambda *_: None, workers=2)
     _check(res.profile, 0.05)
+    assert res.coverage is None                             # the two halves cover the frame
     assert not any("corner" in n for n in res.notes)
     assert [r.name for r in res.reports] == ["target1", "target2"]
     assert all(r.edges > 0 and r.profiles > 0 and r.frames == 1 for r in res.reports)
     assert res.sources == "2 images" and res.profile.focus is None
 
 
-def test_one_half_alone_reports_the_bare_corners(halves):
+def test_one_half_alone_warns_of_its_blank_half_and_bare_corners(halves):
+    """The board in the left half only: the warning gives the blank share and the right-hand
+    corners, on the first page (the profile's warnings) and on the edge map page."""
     res = measure.measure([_left(halves)], 10, PITCH, 0.28, "left", say=lambda *_: None)
     assert res.profile.optics.sensor_mm == pytest.approx(35.64)
-    notes = " ".join(res.notes)
-    assert "top right" in notes and "bottom right" in notes and "top left" not in notes
+    (w,) = [s for s in res.profile.warnings if s.startswith("edges are missing")]
+    share = int(w.split("from ")[1].split("%")[0])
+    assert 35 <= share <= 65
+    assert "top right" in w and "bottom right" in w and "top left" not in w
+    assert res.coverage == w
+    fig = measure.edge_figure(res)
+    assert any("Edges are missing" in t.get_text() for t in fig.texts)
 
 
 def test_images_of_different_sizes_are_refused(tmp_path, halves):
@@ -109,6 +117,8 @@ def test_frames_and_names(halves, tmp_path):
     a, b = tmp_path / "set" / "target1", tmp_path / "set" / "target2"
     assert measure.names([a, b]) == ["target1", "target2"]
     assert measure.names([a]) == ["target1"]
+    assert measure.names([a / "frames", b / "frames"]) == ["target1", "target2"]
+    assert measure.names([a / "frames"]) == ["target1"]
 
 
 def test_measure_images_end_to_end(halves, capsys):
@@ -406,3 +416,83 @@ def test_a_clipped_white_is_found_by_its_pile_at_the_top(tmp_path):
     io.write_rgb(tmp_path / "cut.tif", [cut, smooth, smooth], "uint16")
     assert measure.clipped(tmp_path / "fine.tif") == []
     assert measure.clipped(tmp_path / "cut.tif") == ["R"]
+
+
+def test_a_short_focus_range_says_how_many_steps_to_add_at_which_end():
+    """A range reaching under 1 depth of field past the edges' focus at an end warns, as does one
+    under 2 when it cost the NA or edges at an end frame. The ends are named by distance, with a
+    positive step the first frames being the nearest, and the steps to reach 2 depths of field
+    rounded up."""
+    from types import SimpleNamespace
+
+    def series(first, last, at_ends=0.0, dof_frames=4.0):
+        return SimpleNamespace(name="target1", frames=30, spare_dof=(first, last),
+                               at_ends=at_ends, dof_frames=dof_frames)
+    short = measure._short_range
+    assert short(series(2.0, 2.5), 1.5) is None                              # enough at both
+    assert short(series(1.5, 3.0), 1.5) is None                     # short of 2, but cost nothing
+    w = short(series(1.5, 3.0), 1.5, na_lost=True)
+    assert w.startswith("target1: the focus range is too short") and w.endswith(
+        "Capture at least 2 more steps at the nearest end")
+    assert short(series(0.3, 3.0), 1.5).endswith("at least 7 more steps at the nearest end")
+    assert short(series(0.3, 3.0), -1.5).endswith("at the farthest end")
+    both = short(series(0.25, 1.5, at_ends=0.1), 1.5)
+    assert both.endswith("at least 7 more steps at the nearest end and 2 more at the farthest")
+    assert "10% of the strong edges are sharpest at an end frame" in both
+    assert short(series(1.5, 3.0, at_ends=0.1), 1.5) is not None          # edges lost at an end
+    assert short(series(0.95, 3.0, dof_frames=0.9), 1.5).endswith(
+        "at least 1 more step at the nearest end")
+    assert short(series(0.0, 0.0), None) is None                            # no step given
+
+
+def test_the_end_frame_note_is_given_when_the_range_warning_is_not():
+    """Edges sharpest at an end frame are said in the range warning when it is given, and
+    otherwise (no step given, or range enough) in a note of their own."""
+    from types import SimpleNamespace
+
+    r = SimpleNamespace(name="target1", frames=30, spare_dof=(3.0, 3.0), at_ends=0.3,
+                        dof_frames=4.0)
+    assert measure._short_range(r, None) is None                    # no step: no range warning
+    assert measure._at_ends(r).startswith("target1: 30% of the strong edges are sharpest")
+    assert measure._at_ends(SimpleNamespace(name="t", frames=30, at_ends=0.01)) is None
+    assert measure._at_ends(SimpleNamespace(name="t", frames=1, at_ends=0.5)) is None
+
+
+def test_a_dark_rim_past_the_lit_circle_is_not_counted_as_missing_edges():
+    """Past the lit circle no capture can give edges: the blank share is of the lit part only,
+    and a corner is the outer part of the lit circle, not of the frame."""
+    w, h, cell = 400, 300, 10
+    gy, gx = np.meshgrid((np.arange(30) + 0.5) * cell, (np.arange(40) + 0.5) * cell,
+                         indexing="ij")
+    rho = np.hypot(gx - (w - 1) / 2, gy - (h - 1) / 2) / np.hypot((w - 1) / 2, (h - 1) / 2)
+    s2 = np.where(rho <= 0.7, 1.0, np.nan)                  # edges everywhere the light reaches
+    edge_map = (s2, None, cell, np.zeros_like(s2, bool))
+    assert measure._blank_share(edge_map, w, h, None) > 0.2              # the rim, if all lit
+    assert measure._blank_share(edge_map, w, h, 0.7) == pytest.approx(0.0, abs=0.01)
+    # edges out to rho 0.68 in every quadrant: the corners of a circle lit to 0.7 are covered
+    ang = np.linspace(0, 2 * np.pi, 4000, endpoint=False)
+    rr = np.tile([0.62, 0.68], 2000)
+    half = np.hypot((w - 1) / 2, (h - 1) / 2)
+    x, y = (w - 1) / 2 + rr * half * np.cos(ang), (h - 1) / 2 + rr * half * np.sin(ang)
+    edges = blur.Edges(x, y, np.ones_like(x), np.zeros_like(x), np.ones_like(x))
+    _, bare = measure._notes(edges, [], w, h, object(), 0.7)
+    assert bare == []
+    _, bare = measure._notes(edges, [], w, h, object(), None)            # the frame's corners
+    assert len(bare) == 4
+    words = measure._coverage(0.2, [], vignetted=True)
+    assert "20% of the lit part of the frame" in words
+
+
+def test_whites_near_the_top_warn_and_clipped_ones_warn_only_of_clipping(tmp_path):
+    """A 16-bit image whose whites reach 95 % of its top is near clipping; one at 70 % isn't;
+    a float image has no top to come near, so only clipping can be told there."""
+    rng = np.random.default_rng(0)
+    base = rng.uniform(0.1, 0.6, (200, 300)).astype(np.float32)
+    for white, kind, near in ((0.95, "uint16", True), (0.7, "uint16", False),
+                              (0.95, "float32", False)):
+        img = base.copy()
+        img[:40, :60] = white + rng.uniform(-0.01, 0.01, (40, 60))
+        path = tmp_path / f"{kind}_{white}.tif"
+        io.write_rgb(path, [img] * 3, kind)
+        assert measure.near_top(path) is near
+        assert measure.clipped(path) == []

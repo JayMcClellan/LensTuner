@@ -52,12 +52,15 @@ class SeriesResult:
     focus: dict | None = None    # per-color focus samples for `curvature.fit`, in frames
     at_ends: float = 0.0         # share of the edges sharpest in the first or last frame
     blur_per_frame2: float = 0.0     # how fast sigma^2 grows with focus: px^2 per frame^2
-    off_focus: float = 0.0       # share of the edges focused far from the strongest around them
+    #: how far the series reaches past its edges' focus at its first and last ends, in depths of
+    #: field (`strips.analyze`); None for a single image
+    spare_dof: tuple[float, float] | None = None
     spread: object | None = None     # the line spread against focus (`aperture.Spread`)
     na_curvature: float | None = None    # its fitted curvature, px^2 per frame^2 (`aperture`)
     na_window_px: float | None = None    # how far either side of an edge its spread reached
     profile_step: float = 0.25   # px between the profiles' samples (`mtf.grid`)
     focus_width: float = 0.0     # the edges' focus width, frames (0: a single image)
+    dof_frames: float = 0.0      # a depth of field, frames (0: a single image)
 
     def __len__(self):
         return len(self.x)

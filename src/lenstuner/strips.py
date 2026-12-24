@@ -877,12 +877,12 @@ def analyze(frames_folder: Path, sv: Survey, sites: Sites, name: str, scale: tup
                          wavelength_um)
         if np.isfinite(na):
             dof = wavelength_um / na ** 2 / step_um
-    # off focus: far from the strongest edges around it
-    off_focus = 0.0
+    # off focus: far from the strongest edges around it (dust, or what isn't the target's surface)
+    spare = None
     if n > 1:
-        far = series._off_focus(xs, ys, v[:, 3], sharp, valid, w, h, dof, sites.nx, sites.ny)
-        off_focus = float((valid & far).sum() / max(valid.sum(), 1))
-        valid &= ~far
+        valid &= ~series._off_focus(xs, ys, v[:, 3], sharp, valid, w, h, dof, sites.nx,
+                                    sites.ny)
+        spare = _spare_range(v[:, 3], valid, n, dof)
     relax = fit_relax(fit_f[valid, 1, 4])
     clean = fit_f[:, 1, 4] <= CLEAN_RMS * relax
     rec = np.nonzero(valid & clean & np.isfinite(y0[:, 3]))[0]
@@ -915,8 +915,9 @@ def analyze(frames_folder: Path, sv: Survey, sites: Sites, name: str, scale: tup
         profiles.astype(np.float16),
         mtf.clean(con, flat, np.zeros(len(rec), np.float32), relax) & ~blown_up(profiles)
         & on_surface,
-        defocus2.astype(np.float32), None, at_ends, rate, off_focus, sp,
-        na_fit[0] if na_fit else None, float(sites.half * f), grid[1], float(sv.w_frames))
+        defocus2.astype(np.float32), None, at_ends, rate, spare, sp,
+        na_fit[0] if na_fit else None, float(sites.half * f), grid[1], float(sv.w_frames),
+        float(dof) if n > 1 else 0.0)
     if n > 1:
         all3 = valid & (flag[:, :3] == 0).all(1) & ~_near_corner(sites, sv.b * f)
         idx = np.nonzero(all3)[0]
@@ -939,6 +940,17 @@ def analyze(frames_folder: Path, sv: Survey, sites: Sites, name: str, scale: tup
         lines.append(f"  {name}: the step is coarse: about {sv.w_frames:.1f} frames across the "
                      "edges' focus; a finer step would measure focus better")
     return res, lines
+
+
+def _spare_range(z, valid, n, dof) -> tuple[float, float] | None:
+    """How far a series of `n` frames reaches past the focus `z` (frames) of its nearest and
+    farthest edges, at its first and last ends, in depths of field (`dof` frames). The nearest
+    and farthest are the 2nd and 98th percentiles of the valid edges' focus. None without valid
+    edges."""
+    if not valid.any():
+        return None
+    lo, hi = np.percentile(z[valid], [2, 98])
+    return float(lo / dof), float((n - 1 - hi) / dof)
 
 
 def _focus_surface(xs, ys, z, use, w, h):
