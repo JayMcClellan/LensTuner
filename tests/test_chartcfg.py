@@ -72,6 +72,10 @@ def test_profiles_may_be_given_in_full(lenses):
     ('profiles = ["../a/a.profile.json"]\nplot = "na:na"\nsmooth = 2.5\n', "whole number"),
     ('profiles = ["../a/a.profile.json"]\nplot = "na:na"\nsmooth = true\n', "whole number"),
     ('profiles = ["../a/a.profile.json"]\nsmooth = 3\n', "there is no plot"),
+    ('profiles = ["../a/a.profile.json"]\nlabels = ["a", "b"]\n', "one for each of the 1"),
+    ('profiles = ["../a/a.profile.json"]\nlabels = [3]\n', "list of names in quotes"),
+    ('profiles = ["../a/a.profile.json"]\nlabels = "a"\n', "list of names in quotes"),
+    ('profiles = ["../a/a.profile.json"]\nlabels = [""]\n', "each label must be some text"),
     ('profiles = [\n', "chart.cfg"),
 ])
 def test_a_wrong_chart_cfg_is_refused_with_a_message(lenses, text, message):
@@ -79,6 +83,27 @@ def test_a_wrong_chart_cfg_is_refused_with_a_message(lenses, text, message):
     (folder / chartcfg.FILE).write_text(text, encoding="utf-8")
     with pytest.raises(ChartConfigError, match=message):
         chartcfg.load(folder)
+
+
+def test_labels_name_the_profiles_in_the_chart_instead_of_their_own(lenses, monkeypatch):
+    """chart.cfg's labels, one per profile in order, replace the names the profiles were measured
+    with, wherever the chart names them; without labels the profiles keep their own."""
+    from lenstuner import chart
+
+    paths, folder = lenses
+    shown = []
+    monkeypatch.setattr(chart, "draw", lambda profiles, *a, **k: (
+        shown.append([chart.legend_text(p) for p in profiles]) or [folder / "compare.pdf"]))
+    chartcfg.write(paths, folder / "compare")
+    assert main(["-chart", str(folder)]) == 0
+    assert "compressed" not in shown[-1][0]                    # their own names
+    text = (folder / chartcfg.FILE).read_text(encoding="utf-8")
+    assert "# labels = " in text                               # the cfg says how
+    (folder / chartcfg.FILE).write_text(text + 'labels = ["compressed", "uncompressed"]\n',
+                                        encoding="utf-8")
+    assert chartcfg.load(folder).labels == ["compressed", "uncompressed"]
+    assert main(["-chart", str(folder)]) == 0
+    assert shown[-1] == ["compressed", "uncompressed"]
 
 
 def test_no_chart_cfg_says_where_it_comes_from(lenses):

@@ -802,6 +802,21 @@ def test_the_blur_curve_never_falls_toward_the_edge():
     assert y[-1] * chart.BLUR_PER_SIGMA * p.optics.subject_um_per_px > 1.7    # not below the dots
 
 
+def test_a_field_flat_in_the_middle_and_steep_at_the_edge_is_followed_at_the_center_too():
+    """A field that stays flat through the middle and then rises to three times its center blur
+    at the edge (as a full-frame sensor sees an objective made for a smaller field): the curve
+    follows every dot, the center's included, rather than letting the blurry edge's dots pull
+    it under the center and over the middle."""
+    p = _profile()
+    rho = np.array([0.02, 0.08, 0.2, 0.32, 0.45, 0.58, 0.7, 0.82, 0.95])
+    sigma = 2.0 * np.sqrt(1 + 9 * rho**6)              # px: flat, then 3x at the edge
+    p.chart_bins = list(zip(rho, sigma, strict=True))
+    fit = chart.blur_curve(p)(rho)
+    assert np.allclose(fit, sigma, rtol=0.01)
+    y = chart.blur_curve(p)(np.linspace(0, 1, 50))
+    assert np.all(np.diff(y) >= -1e-12)                # never falls, nor below the center
+
+
 def test_small_values_are_drawn_small():
     """Values well under what the lens can resolve are mostly noise, and filling a graph they
     look severe: the focus graphs reach at least one depth of field, and the lateral CA graph at

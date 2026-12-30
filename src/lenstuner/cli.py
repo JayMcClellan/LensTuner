@@ -428,6 +428,7 @@ def _chart(cmd: Command) -> None:
         paths, out, title, plot_option, brand, smooth = (cfg.profiles, str(cfg.output),
                                                          cfg.title, cfg.plot, cfg.brand,
                                                          cfg.smooth)
+        labels = cfg.labels
     else:
         paths = [Path(p) for p in cmd.inputs]
         out = cmd.options.get("output") or "compare"
@@ -435,10 +436,13 @@ def _chart(cmd: Command) -> None:
         plot_option = str(cmd.options.get("plot", ""))
         brand = str(cmd.options.get("brand", ""))
         smooth = int(cmd.options.get("smooth", 0))
+        labels = None
     if brand:
         chart.BRAND = brand
     notes = summary.find_notes(Path(out).parent)        # notes.md or notes.txt beside the chart
     profiles = [profile.load(p) for p in paths]
+    for p, label in zip(profiles, labels or [], strict=False):     # chart.cfg's names for them
+        p.label = label
     plots = []
     if plot_option:
         from lenstuner import plot

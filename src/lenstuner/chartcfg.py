@@ -1,10 +1,11 @@
 """A chart's settings: `chart.cfg` in the chart's folder.
 
 `lenstuner -chart` with file names makes the chart and writes a `chart.cfg` beside it that says
-how: the profiles (in order), the title, the plots. `lenstuner -chart <folder>` (or `lenstuner
--chart` in the folder) then makes the chart again from it, so a comparison can be made again,
-with the profiles measured afresh, without knowing the command that made it. A chart made from
-the command line rewrites the file. One chart to a folder.
+how: the profiles (in order), the title, the plots. `labels` there, added by hand, names the
+profiles in the chart instead of the names they were measured with. `lenstuner -chart <folder>`
+(or `lenstuner -chart` in the folder) then makes the chart again from it, so a comparison can be
+made again, with the profiles measured afresh, without knowing the command that made it. A chart
+made from the command line rewrites the file. One chart to a folder.
 
 The lines are TOML, as in `lenstuner.cfg`. The profiles are written relative to the folder (with
 forward slashes) where they can be, and may be given either way.
@@ -22,7 +23,7 @@ FILE = "chart.cfg"
 MAX_TEXT = 200                     # longest title, plot list or name, characters
 MAX_PROFILES = 100
 MAX_SMOOTH = 6                     # highest degree of the plots' smooth line
-KEYS = ("profiles", "title", "plot", "smooth", "brand", "output")
+KEYS = ("profiles", "labels", "title", "plot", "smooth", "brand", "output")
 
 
 class ChartConfigError(ValueError):
@@ -38,6 +39,7 @@ class ChartConfig:
     plot: str = ""
     brand: str = ""
     smooth: int = 0                # the plots' smooth line: its degree (0: none)
+    labels: list[str] | None = None    # the profiles' names in the chart, in order (None: theirs)
 
 
 def _text(path: Path, key: str, value) -> str:
@@ -81,6 +83,14 @@ def load(folder: str | Path) -> ChartConfig:
         if not p.is_file():
             raise ChartConfigError(f"{path}: {n}: file not found")
         profiles.append(p)
+    labels = d.get("labels")
+    if labels is not None:
+        if (not isinstance(labels, list) or len(labels) != len(profiles)
+                or not all(isinstance(s, str) for s in labels)):
+            raise ChartConfigError(f"{path}: labels must be a list of names in quotes, one for "
+                                   f"each of the {len(profiles)} profiles in the same order, "
+                                   'such as labels = ["compressed", "uncompressed"]')
+        labels = [_text(path, "each label", s) for s in labels]
     out = {k: _text(path, k, d[k]) for k in ("title", "plot", "brand", "output") if k in d}
     if "output" in out and (Path(out["output"]).name != out["output"]
                             or Path(out["output"]).suffix.lower() in (".pdf", ".png", ".jpg")):
@@ -102,7 +112,8 @@ def load(folder: str | Path) -> ChartConfig:
         if "plot" not in out:
             raise ChartConfigError(f"{path}: smooth is for the plots, but there is no plot")
     return ChartConfig(folder, profiles, folder / out.get("output", folder.name),
-                       out.get("title", ""), out.get("plot", ""), out.get("brand", ""), smooth)
+                       out.get("title", ""), out.get("plot", ""), out.get("brand", ""), smooth,
+                       labels)
 
 
 def _quote(text: str) -> str:
@@ -132,6 +143,8 @@ def text(profiles: list[Path], output: str | Path, title: str = "", plot: str = 
              "profiles = ["]
     lines += [f"    {_quote(_relative(Path(p).resolve(), folder))}," for p in profiles]
     lines.append("]")
+    lines += ["", "# Names to show for the profiles instead of their own, one each, in order:",
+              '# labels = ["...", "..."]']
     if title:
         lines += ["", "# The title over the chart", f"title = {_quote(title)}"]
     if plot:

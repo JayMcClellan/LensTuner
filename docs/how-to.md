@@ -530,6 +530,17 @@ lenstuner -chart
 comparison a folder of its own. A chart made again from the command line, with file names,
 replaces it.
 
+**Naming the lenses in a comparison.** Each lens is named in the chart by the `name` it was
+measured with. A name that suits a report of its own can be long in a comparison, where the
+lenses differ in just one thing. Add `labels` to `chart.cfg` to name them for this chart only, one
+name for each profile, in the same order:
+
+```
+labels = ["compressed", "uncompressed"]
+```
+
+This changes only the chart; the profiles keep their own names, and nothing needs measuring again.
+
 The comparison table and charts are the same as for a single-lens report, except that in some cases
 they may have multiple vertical scales e.g. when comparing lenses with different
 magnifications.

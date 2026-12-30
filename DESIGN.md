@@ -39,8 +39,11 @@ writes a profile and a chart, and corrects images, stacked or not, with the prof
    `<name>.summary.png` and `.jpg` in `charts` (`chart._summary_box`: the page's own texts and
    marks down to the table's bottom, without the graph under it), for posting.
    A chart made from file names also writes `chart.cfg` beside it (`chartcfg.py`): TOML with the
-   profiles (relative to the folder, in order), `title`, `plot`, `smooth`, `brand` and, when it differs
-   from the folder's name, `output`. `lenstuner -chart` in that folder, or `lenstuner -chart
+   profiles (relative to the folder, in order), `title`, `plot`, `smooth`, `brand` and, when it
+   differs from the folder's name, `output`, with a commented `labels` line to show how. `labels`,
+   added by hand, is a name per profile in order, which replaces the profile's own (`label`, its
+   `lenstuner.cfg` name) wherever the chart names it, for this chart alone (`cli._chart`), so a
+   comparison can say just what differs. `lenstuner -chart` in that folder, or `lenstuner -chart
    <folder>`, makes the chart again from it, reading the profiles as they are; it takes no
    options (edit the file). A chart from file names replaces the file; one chart to a folder.
 
@@ -994,9 +997,15 @@ belongs to a lens, not to an image size.
 - **Series.** Blur: one measure for curve and dots, the blur of all edges whichever way they
   face (`mtf.ring_dots`: natural subjects have detail in every direction, so that is how sharp
   an area looks; the difference between directions is the Astigmatism graph's). The curve is a
-  smooth fit to the dots (σ² in 1, ρ², ρ⁴, none of them negative, so the curve never falls
-  toward the edge; `chart.blur_curve`), from the center (the first dot is the center's own
-  disc, see Center blur), so the dots' scatter about it shows how noisy the data are. The
+  smooth fit to the dots (σ² in 1, ρ², ρ⁴ from four dots and ρ⁶ from five, none of them
+  negative, so the curve never falls toward the edge nor below the center; `chart.blur_curve`),
+  from the center (the first dot is the center's own disc, see Center blur), so the dots'
+  scatter about it shows how noisy the data are. Each dot counts by its error relative to its
+  own σ², as a ring's measurement has: with equal errors in σ², a field that rises steeply (to
+  several times the center's blur, as a large sensor sees an objective made for a smaller
+  field) lets its blurry outer dots decide, and the curve passes under the center's dots and
+  over the middle's. The ρ⁶ term lets such a field stay flat through the middle and still rise
+  at the edge; a flat field fits as before. The
   printed "blur at the center" and "at the edge" are the curve's (the center's own dot is
   printed beside the first).
   Plus a thin solid diffraction line per lens, labeled once ("Diffraction Limit", see Reference

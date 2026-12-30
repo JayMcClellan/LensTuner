@@ -164,12 +164,16 @@ def page_heading(fig, text: str, top_in: float | None = None, note: str = "") ->
 
 def blur_curve(p: Profile):
     """The chart's blur curve, sigma in px as a function of rho: the blur of all edges whichever
-    way they face, fitted (sigma^2 in 1, rho^2, rho^4) to the rings' own values, the chart's
-    dots (`mtf.ring_dots`). Curve and dots are then one measure, and the dots' scatter about the
-    curve shows the noise. The terms can't be negative, so the curve never falls toward the
-    edge: blur doesn't get better toward the corners, and a free fit bends down after a jump
-    between rings. With fewer than two rings, the field model's radial and tangential blur
-    averaged (in sigma^2)."""
+    way they face, fitted (sigma^2 in 1, rho^2, rho^4 from 4 rings, rho^6 from 5) to the rings'
+    own values, the chart's dots (`mtf.ring_dots`). Curve and dots are then one measure, and the
+    dots' scatter about the curve shows the noise. Each dot counts by its error as a share of its
+    own sigma^2, which a ring's measurement has (an equal error in sigma^2 would let the blurry
+    corners of a steep field decide the fit, and leave the curve under the center's dots and over
+    the middle's). The terms can't be negative, so the curve never falls toward the edge: blur
+    doesn't get better toward the corners, and a free fit bends down after a jump between rings.
+    The rho^6 term lets a field stay flat through the middle and still rise steeply at the edge.
+    With fewer than two rings, the field model's radial and tangential blur averaged (in
+    sigma^2)."""
     from scipy.optimize import nnls
 
     b = p.mtf50
@@ -179,8 +183,10 @@ def blur_curve(p: Profile):
     rho = np.array([r[0] for r in bins])
     s2 = np.array([r[1] ** 2 for r in bins])
     q = rho * rho
-    cols = [np.ones_like(q), q] + ([q * q] if len(bins) >= 4 else [])
-    coef = nnls(np.stack(cols, 1), s2)[0]
+    cols = ([np.ones_like(q), q] + ([q * q] if len(bins) >= 4 else [])
+            + ([q**3] if len(bins) >= 5 else []))
+    weight = 1 / np.maximum(s2, 1e-12)                 # each dot's error, relative to its own
+    coef = nnls(np.stack(cols, 1) * weight[:, None], s2 * weight)[0]
 
     def sigma(r):
         r2 = np.asarray(r, float) ** 2
