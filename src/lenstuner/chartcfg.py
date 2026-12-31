@@ -1,11 +1,11 @@
 """A chart's settings: `chart.cfg` in the chart's folder.
 
 `lenstuner -chart` with file names makes the chart and writes a `chart.cfg` beside it that says
-how: the profiles (in order), the title, the plots. `labels` there, added by hand, names the
-profiles in the chart instead of the names they were measured with. `lenstuner -chart <folder>`
-(or `lenstuner -chart` in the folder) then makes the chart again from it, so a comparison can be
-made again, with the profiles measured afresh, without knowing the command that made it. A chart
-made from the command line rewrites the file. One chart to a folder.
+how: the profiles (in order), the title, the units, the plots. `labels` there, added by hand,
+names the profiles in the chart instead of the names they were measured with. `lenstuner -chart
+<folder>` (or `lenstuner -chart` in the folder) then makes the chart again from it, so a
+comparison can be made again, with the profiles measured afresh, without knowing the command that
+made it. A chart made from the command line rewrites the file. One chart to a folder.
 
 The lines are TOML, as in `lenstuner.cfg`. The profiles are written relative to the folder (with
 forward slashes) where they can be, and may be given either way.
@@ -23,7 +23,8 @@ FILE = "chart.cfg"
 MAX_TEXT = 200                     # longest title, plot list or name, characters
 MAX_PROFILES = 100
 MAX_SMOOTH = 6                     # highest degree of the plots' smooth line
-KEYS = ("profiles", "labels", "title", "plot", "smooth", "brand", "output")
+KEYS = ("profiles", "labels", "title", "units", "plot", "smooth", "brand", "output")
+UNITS = ("sensor", "subject")      # what the blur and lateral CA graphs' main axis reads in
 
 
 class ChartConfigError(ValueError):
@@ -40,6 +41,7 @@ class ChartConfig:
     brand: str = ""
     smooth: int = 0                # the plots' smooth line: its degree (0: none)
     labels: list[str] | None = None    # the profiles' names in the chart, in order (None: theirs)
+    units: str = "sensor"          # the widths' main axis: on the sensor, or at the subject
 
 
 def _text(path: Path, key: str, value) -> str:
@@ -111,9 +113,14 @@ def load(folder: str | Path) -> ChartConfig:
                                    f"a cubic), not {smooth!r}")
         if "plot" not in out:
             raise ChartConfigError(f"{path}: smooth is for the plots, but there is no plot")
+    units = d.get("units", "sensor")
+    if units not in UNITS:
+        raise ChartConfigError(f'{path}: units must be "sensor" (blur and lateral CA in um on the '
+                               'sensor, the default) or "subject" (in um at the subject), not '
+                               f"{units!r}")
     return ChartConfig(folder, profiles, folder / out.get("output", folder.name),
                        out.get("title", ""), out.get("plot", ""), out.get("brand", ""), smooth,
-                       labels)
+                       labels, units)
 
 
 def _quote(text: str) -> str:
@@ -129,7 +136,7 @@ def _relative(profile: Path, folder: Path) -> str:
 
 
 def text(profiles: list[Path], output: str | Path, title: str = "", plot: str = "",
-         brand: str = "", smooth: int = 0) -> str:
+         brand: str = "", smooth: int = 0, units: str = "sensor") -> str:
     """The chart.cfg for a chart made at `output` (its path, with or without an extension) from
     `profiles`."""
     base = Path(output).resolve()
@@ -147,6 +154,9 @@ def text(profiles: list[Path], output: str | Path, title: str = "", plot: str = 
               '# labels = ["...", "..."]']
     if title:
         lines += ["", "# The title over the chart", f"title = {_quote(title)}"]
+    if units != "sensor":
+        lines += ["", "# Blur and lateral CA in um at the subject on the main (left) axis, as",
+                  "# -units=subject, rather than on the sensor", f"units = {_quote(units)}"]
     if plot:
         lines += ["", "# Graphs of a result against a setting, as -plot=measure:setting,...",
                   f"plot = {_quote(plot)}"]
@@ -162,11 +172,11 @@ def text(profiles: list[Path], output: str | Path, title: str = "", plot: str = 
 
 
 def write(profiles: list[Path], output: str | Path, title: str = "", plot: str = "",
-          brand: str = "", smooth: int = 0) -> Path:
+          brand: str = "", smooth: int = 0, units: str = "sensor") -> Path:
     """Write the chart.cfg beside a chart made at `output`; returns its path."""
     base = Path(output).resolve()
     if base.suffix.lower() in (".pdf", ".png", ".jpg", ".jpeg"):
         base = base.with_suffix("")
     path = base.parent / FILE
-    path.write_text(text(profiles, output, title, plot, brand, smooth), encoding="utf-8")
+    path.write_text(text(profiles, output, title, plot, brand, smooth, units), encoding="utf-8")
     return path

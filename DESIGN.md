@@ -19,8 +19,9 @@ writes a profile and a chart, and corrects images, stacked or not, with the prof
    corrects a stacked image, or with a folder of images and `-output=folder`, every image in it
    (results keep their names; it stops before starting if any result file exists). `-correct` alone does all three in that order (the light falloff,
    then CA, then deconvolution); `=light`, `=ca` or `=blur` does one.
-4. `lenstuner -chart [-output=compare] [-title=...] [-plot=measure:setting,...] [-smooth=3] a.profile.json b.profile.json ...`
-   compares lenses on one chart. `-plot=measure:setting` (`plot.py`) adds a graph of one result
+4. `lenstuner -chart [-output=compare] [-title=...] [-units=subject] [-plot=measure:setting,...] [-smooth=3] a.profile.json b.profile.json ...`
+   compares lenses on one chart; `-units=subject` puts blur and lateral CA in µm at the subject
+   on the main axis rather than on the sensor (see Chart). `-plot=measure:setting` (`plot.py`) adds a graph of one result
    (center blur, edge blur, lateral CA, axial CA, field curvature, astigmatism,
    magnification, distortion, the measured NA, alone against the nominal or as its share) versus one setting of
    each profile (the `lenstuner.cfg` keys, as given or worked out from the others: the f-number
@@ -39,7 +40,8 @@ writes a profile and a chart, and corrects images, stacked or not, with the prof
    `<name>.summary.png` and `.jpg` in `charts` (`chart._summary_box`: the page's own texts and
    marks down to the table's bottom, without the graph under it), for posting.
    A chart made from file names also writes `chart.cfg` beside it (`chartcfg.py`): TOML with the
-   profiles (relative to the folder, in order), `title`, `plot`, `smooth`, `brand` and, when it
+   profiles (relative to the folder, in order), `title`, `units` (when not "sensor"), `plot`,
+   `smooth`, `brand` and, when it
    differs from the folder's name, `output`, with a commented `labels` line to show how. `labels`,
    added by hand, is a name per profile in order, which replaces the profile's own (`label`, its
    `lenstuner.cfg` name) wherever the chart names it, for this chart alone (`cli._chart`), so a
@@ -994,6 +996,14 @@ belongs to a lens, not to an image size.
   its magnification at the left end, "Subject mm" once, at the right of the lowest, level with
   the numbers) gives the image circle's size at the subject: the x axis divided by the
   magnification.
+- **`units = "subject"`** (`-units=subject`, a comparison's chart only) turns Blur and Lateral CA,
+  and the plots of a width, the other way round, for comparing setups whose magnification
+  differs where the subject is what matters (a tube lens's extension sweep): µm at the subject on
+  the graph's own axis, labeled "Subject μm", the same scale for every lens. On the right, one bar
+  per magnification and pixel size gives them on the sensor (× magnification), px left of it and
+  µm right of it, headed by its magnification, with "Sensor" and the image width under them
+  (`chart._subject_scales`). The diffraction line and the subject rows under the graphs are as
+  before.
 - **Series.** Blur: one measure for curve and dots, the blur of all edges whichever way they
   face (`mtf.ring_dots`: natural subjects have detail in every direction, so that is how sharp
   an area looks; the difference between directions is the Astigmatism graph's). The curve is a

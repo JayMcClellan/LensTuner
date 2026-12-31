@@ -84,9 +84,9 @@ WIDTH, DEPTH, PLAIN = "width", "depth", "plain"     # how a measure's vertical s
 #: Each measure: its short name, its axis label when it has one scale, how to read it from a
 #: profile (None: this profile hasn't it; widths and depths in um at the subject), its kind
 #: (a width has the Blur graph's scales: the sensor's, px and um, on the left and the subject's on
-#: the right; a depth the focus graphs': depths of field on the left, the subject's um on the
-#: right; where the lenses don't share one, a single scale at the subject), and whether its axis
-#: starts at zero.
+#: the right, or with `units` "subject" the other way round; a depth the focus graphs': depths of
+#: field on the left, the subject's um on the right; where the lenses don't share one, a single
+#: scale at the subject), and whether its axis starts at zero.
 METRICS: dict[str, tuple[str, str, Callable, str, bool]] = {
     "center_blur": ("Center Blur", "Center blur, subject µm", _center_blur, WIDTH, True),
     "edge_blur": ("Edge Blur", "Edge blur, subject µm", _edge_blur, WIDTH, True),
@@ -199,12 +199,15 @@ def image_name(metric: str, param: str) -> str:
     return f"{metric}_vs_{param}"
 
 
-def figure(profiles: list[Profile], metric: str, param: str, title: str = "", smooth: int = 0):
+def figure(profiles: list[Profile], metric: str, param: str, title: str = "", smooth: int = 0,
+           units: str = "sensor"):
     """The plot of `metric` against `param` over `profiles`, a letter page as the graphs are,
     with the graphs' own scales for what it measures: a width (blur, lateral CA) in um on the
     sensor, as the Blur graph, with px beside it and um at the subject on bars on the right, one
-    per magnification; a depth (the focus measures) in depths of field with um at the subject
-    on the right, one bar per NA, as the focus graphs; anything else one scale. The points are
+    per magnification (with `units` "subject", um at the subject, with the sensor's px and um on
+    the right, as the Blur graph's then); a depth (the focus measures) in depths of field with
+    um at the subject on the right, one bar per NA, as the focus graphs; anything else one
+    scale. The points are
     joined by straight lines, or with `smooth` (a degree, 1 or more) left as dots under a
     polynomial of that degree fitted to them by least squares (in the logarithm of the setting
     where its scale is logarithmic)."""
@@ -231,13 +234,16 @@ def figure(profiles: list[Profile], metric: str, param: str, title: str = "", sm
     ref_label = chart.DIFFRACTION_LABEL
     pitches: list[float] = []
     depth_scales: list[tuple[float, str]] = []         # um per depth of field, and its heading
+    sensor = units == "sensor"
+    groups = None
     if kind == WIDTH:
-        ys = subject * np.array(mags)                  # um on the sensor
-        reference = [chart._Curves(p, sensor=True).diffraction for p in lenses] \
+        ys = subject * np.array(mags) if sensor else subject    # um on the sensor, or subject
+        reference = [chart._Curves(p, sensor=sensor).diffraction for p in lenses] \
             if metric in BLUR_METRICS else []
         pitches = [min(p.optics.pixel_um for p in lenses)]
         every = chart._by_closeness(mags)
         bar_mags = [every[0], every[-1]] if len(every) > 2 else every
+        groups = None if sensor else chart.subject_groups(lenses, bar_mags)
     elif kind == DEPTH:
         dofs = [chart._Curves(p).dof_subject_um for p in lenses]
         if not all(dofs):
@@ -269,7 +275,11 @@ def figure(profiles: list[Profile], metric: str, param: str, title: str = "", sm
     # room for the scale bars, as the graphs lay them out
     left, right = chart.MARGINS["left"], 0.5
     bar_in = left_in = []
-    if kind == WIDTH:
+    if kind == WIDTH and not sensor:   # the words Sensor and the width end with the bars
+        widths = chart.widths_text(lenses, [g[1] for g in groups])
+        bar_in, _, edge, _ = chart._bars(False, top, bar_mags, pitches, groups=groups)
+        right = edge + chart.RIGHT_PAD_IN
+    elif kind == WIDTH:
         widths = chart.widths_text(lenses, pitches)
         bar_in, left_in, edge, ledge = chart._bars(False, top, bar_mags, pitches)
         words = chart._width_pt("Subject", weight="bold") / 72
@@ -324,7 +334,9 @@ def figure(profiles: list[Profile], metric: str, param: str, title: str = "", sm
                  fontsize=11, pad=6)
     ax.set_xlabel(xlabel, fontsize=9, fontweight="bold")
     ax.tick_params(labelsize=9)
-    if kind == WIDTH:
+    if kind == WIDTH and not sensor:
+        chart._subject_scales(ax, top, groups, bar_in, width_in, widths)
+    elif kind == WIDTH:
         chart._sensor_scales(ax, top, bar_mags, pitches, [0] * len(pitches), bar_in, left_in,
                              width_in, widths)
     elif kind == DEPTH:

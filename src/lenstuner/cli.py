@@ -28,7 +28,7 @@ USAGE = {
     "correct": "lenstuner -correct[=light|ca|blur] -profile=lens.profile.json [-strength=1.5] "
                "[-iterations=3] [-sensor=35.64] [-output=out.tif] image.tif   "
                "(or a folder of images, with -output=folder)",
-    "chart": "lenstuner -chart [-output=compare] [-title=\"A title\"] "
+    "chart": "lenstuner -chart [-output=compare] [-title=\"A title\"] [-units=subject] "
              "[-plot=center_blur:f_number,...] [-smooth=3] a.profile.json b.profile.json ...   "
              "(it writes a chart.cfg beside the chart; lenstuner -chart [folder] makes the "
              "chart again from the folder's chart.cfg)",
@@ -69,7 +69,8 @@ _OPTIONS = {
         "sensor": _Opt(float, 0.0, 200.0),
         "output": _Opt(),
     },
-    "chart": {"output": _Opt(), "title": _Opt(str, hi=MAX_TEXT), "plot": _Opt(str, hi=MAX_TEXT),
+    "chart": {"output": _Opt(), "title": _Opt(str, hi=MAX_TEXT), "units": _Opt(),
+              "plot": _Opt(str, hi=MAX_TEXT),
               "smooth": _Opt(int, 1, MAX_SMOOTH, lo_open=False),
               "brand": _Opt(str, hi=MAX_TEXT)},     # not in USAGE: replaces "LensTuner <version>"
 }
@@ -159,6 +160,8 @@ def parse(argv: list[str]) -> Command:
         if suffix and suffix not in (".pdf", ".png", ".jpg", ".jpeg"):
             raise UsageError("-output is the name of the chart (with or without .pdf, .png or "
                              f".jpg; all three are written), not {options['output']!r}", action)
+    if action == "chart" and options.get("units", "sensor") not in ("sensor", "subject"):
+        raise UsageError(f"-units must be sensor or subject, not {options['units']!r}", action)
     cmd = Command(action, mode, options, inputs)
     if action == "chart" and "smooth" in options and "plot" not in options:
         raise UsageError("-smooth is for the plots: give -plot=measure:setting too", action)
@@ -428,7 +431,7 @@ def _chart(cmd: Command) -> None:
         paths, out, title, plot_option, brand, smooth = (cfg.profiles, str(cfg.output),
                                                          cfg.title, cfg.plot, cfg.brand,
                                                          cfg.smooth)
-        labels = cfg.labels
+        labels, units = cfg.labels, cfg.units
     else:
         paths = [Path(p) for p in cmd.inputs]
         out = cmd.options.get("output") or "compare"
@@ -436,7 +439,7 @@ def _chart(cmd: Command) -> None:
         plot_option = str(cmd.options.get("plot", ""))
         brand = str(cmd.options.get("brand", ""))
         smooth = int(cmd.options.get("smooth", 0))
-        labels = None
+        labels, units = None, str(cmd.options.get("units", "sensor"))
     if brand:
         chart.BRAND = brand
     notes = summary.find_notes(Path(out).parent)        # notes.md or notes.txt beside the chart
@@ -446,18 +449,18 @@ def _chart(cmd: Command) -> None:
     plots = []
     if plot_option:
         from lenstuner import plot
-        plots = [(plot.image_name(m, x), plot.figure(profiles, m, x, title, smooth))
+        plots = [(plot.image_name(m, x), plot.figure(profiles, m, x, title, smooth, units))
                  for m, x in plot.parse(plot_option)]
     files = chart.draw(profiles, out, title,
                        image_pages=[i for p in paths for i in chart.lens_images(p)],
-                       notes=notes, plots=plots)
+                       notes=notes, plots=plots, units=units)
     maps = sum(len(chart.lens_images(p)) for p in paths)
     print(f"wrote {files[0]}" + (f" (with {maps} map page{'s' if maps != 1 else ''})"
                                  if maps else "")
           + f" and its {(len(files) - 1) // 2} graphs (PNG and JPG) in "
           f"{files[0].parent / chart.CHARTS_FOLDER}")
     if not again:
-        cfg_path = chartcfg.write(paths, out, title, plot_option, brand, smooth)
+        cfg_path = chartcfg.write(paths, out, title, plot_option, brand, smooth, units)
         print(f"wrote {cfg_path}: run lenstuner -chart in that folder to make the chart again")
 
 

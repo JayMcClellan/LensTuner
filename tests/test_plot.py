@@ -131,6 +131,12 @@ def test_a_width_has_the_blur_graphs_scales():
     fig = plot.figure([_lens(4.0, mag=5.0), _lens(8.0, mag=10.0)], "lateral_ca", "f_number")
     assert {"5X", "10X"} <= _texts(fig)
     matplotlib.pyplot.close(fig)
+    # at the subject: the measure as it is, with the sensor's px and um on the right
+    fig = plot.figure(lenses, "center_blur", "f_number", units="subject")
+    assert fig.axes[0].lines[0].get_ydata()[0] == pytest.approx(plot._center_blur(lenses[0]))
+    assert fig.axes[0].get_ylabel() == "Subject μm"
+    assert {"px", "Sensor", "(8192 wide)", "5X"} <= _texts(fig) and "Subject" not in _texts(fig)
+    matplotlib.pyplot.close(fig)
     # nothing to pair a magnification with: one scale
     fig = plot.figure(lenses, "magnification", "f_number")
     assert len(fig.axes) == 1 and fig.axes[0].get_ylabel() == "Measured magnification"

@@ -356,8 +356,8 @@ each, see [Troubleshooting measurements](#troubleshooting-measurements).
 ### Graphs
 The horizontal scale of each graph represents an image circle diameter, with the center of the image
 on the left and the far corners on the right of the graph. The vertical scales show µm on the sensor
-for lateral measurements, or fraction of DOF for axial measurements. Other scales are provided where
-applicable.
+for lateral measurements (or at the subject in a comparison made with `-units=subject`), or
+fraction of DOF for axial measurements. Other scales are provided where applicable.
 
 Each graph shows dots representing measurements at multiple image circle diameters, and a smooth
 curve fitted through them. Smaller is better on all of the graphs except Relative Illumination. A
@@ -540,6 +540,13 @@ labels = ["compressed", "uncompressed"]
 ```
 
 This changes only the chart; the profiles keep their own names, and nothing needs measuring again.
+
+**Comparing at the subject.** The Blur and Lateral CA graphs normally read in µm on the sensor,
+with the subject's µm on the right, so every lens is judged by what it does to the image. When the
+setups differ in magnification but the subject is what matters, for example a sweep of tube lens
+extension, add `-units=subject` (or `units = "subject"` in `chart.cfg`) to turn them the other way
+round: µm at the subject on the main axis, the same for every lens, with the sensor's px and µm on
+the right. The plots of a blur or lateral CA versus a setting follow it too.
 
 The comparison table and charts are the same as for a single-lens report, except that in some cases
 they may have multiple vertical scales e.g. when comparing lenses with different

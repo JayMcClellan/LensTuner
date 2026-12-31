@@ -465,13 +465,36 @@ def test_the_sensor_is_on_the_left_and_the_subject_on_the_right():
     assert not nb.get_ylabel() and nb.get_yticklabels()             # um on the graph's edge
 
 
-def test_a_chart_has_no_units_option(tmp_path):
+def test_with_units_subject_the_subject_is_on_the_left_and_the_sensor_on_the_right():
+    profiles = [_profile("a"), _profile("b", mag=20.0)]
+    sensor, subject = chart._figure(profiles), chart._figure(profiles, units="subject")
+    (sb, sc), (ub, uc) = _graphs(sensor), _graphs(subject)
+    texts = _texts(subject)
+    right = [ax for ax in subject.axes if len(ax.lines) == 0 and ax.get_title(loc="left") == ""
+             and ax.get_position().height > 1e-3]
+    for s_ax, u_ax in ((sb, ub), (sc, uc)):     # the same curves, the sensor's um over M
+        for k, p in enumerate(profiles):
+            assert u_ax.lines[2 * k + 1].get_ydata() == pytest.approx(
+                s_ax.lines[2 * k + 1].get_ydata() / p.optics.magnification)
+    plt.close(sensor)
+    plt.close(subject)
+    assert ub.get_ylabel() == "Subject μm" and uc.get_ylabel() == "Subject μm"
+    assert len(right) == 8                 # 10X and 20X on each graph, a px and a um bar each
+    assert texts.count("10X") == 3 and texts.count("20X") == 3     # each graph, and its row
+    assert texts.count("Sensor") == 2 and "Subject" not in texts
+    assert texts.count("px") == 4 and texts.count("μm") == 4
+    with pytest.raises(ValueError, match="units"):
+        chart._figure(profiles, units="lens")
+
+
+def test_the_units_option_of_a_chart(tmp_path):
     p = tmp_path / "a.profile.json"
     pf.save(_profile(), p)
-    with pytest.raises(UsageError, match="-units is not an option of -chart"):
-        parse(["-chart", "-units=subject", str(p)])
-    assert main(["-chart", f"-output={tmp_path / 's'}", str(p)]) == 0
+    with pytest.raises(UsageError, match="-units must be sensor or subject, not 'lens'"):
+        parse(["-chart", "-units=lens", str(p)])
+    assert main(["-chart", "-units=subject", f"-output={tmp_path / 's'}", str(p)]) == 0
     assert (tmp_path / "charts" / "s.blur.png").is_file()
+    assert 'units = "subject"' in (tmp_path / "chart.cfg").read_text(encoding="utf-8")
 
 
 def test_extra_pages_only_with_one_lens(tmp_path):

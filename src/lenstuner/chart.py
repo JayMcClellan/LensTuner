@@ -90,10 +90,12 @@ JPEG_MAX_PX = 1024        # longest side
 JPEG_MAX_BYTES = 300_000
 EXTENSIONS = (".pdf", ".png", ".jpg", ".jpeg")
 CHARTS_FOLDER = "charts"   # beside the PDF: each graph as a PNG and a JPG
+UNITS = ("sensor", "subject")   # what the widths' main (left) axis reads in: chart.cfg's units
 #: Each graph: its title, its type, and the label of its reference line. A width across the
-#: image reads on the sensor (um and px), with um at the subject on the right; a depth along the
-#: axis (the focus graphs) in depths of field, with um at the subject on the right, one bar per
-#: NA; a share from 0 to 100 % has no other scale.
+#: image reads on the sensor (um and px), with um at the subject on the right, or with `units`
+#: "subject" the other way round; a depth along the axis (the focus graphs) in depths of field,
+#: with um at the subject on the right, one bar per NA; a share from 0 to 100 % has no other
+#: scale.
 WIDTH, DEPTH, FRACTION = "width", "depth", "fraction"
 DIFFRACTION_LABEL = "Diffraction Limit"   # the reference line: at the lens's nominal NA (as
 #                                          given, else the working one)
@@ -466,20 +468,22 @@ def page_warnings(profiles: list[Profile]) -> list[str]:
             f"{text[:1].upper()}{text[1:]}" for text, who in found.items()]
 
 
-def first_pages(profiles: list[Profile], title: str = "", notes: str = "") -> list:
+def first_pages(profiles: list[Profile], title: str = "", notes: str = "",
+                units: str = "sensor") -> list:
     """The chart's first page: the title and legend, the summary table (`summary.table`), the
     warnings (`page_warnings`), the blur graph (where any lens has it measured), and the
     user's note under it; and if the note is too long for the page, the pages it runs on to.
-    Where the warnings leave the blur graph too little room, it goes on the next page."""
+    Where the warnings leave the blur graph too little room, it goes on the next page. `units`
+    as for `_figure`."""
     from lenstuner import summary
 
     warnings = page_warnings(profiles)
     kinds = ("blur",) if any(p.mtf50 is not None for p in profiles) else ()
-    fig = _figure(profiles, title, kinds, table=True, warnings=warnings)
+    fig = _figure(profiles, title, kinds, table=True, warnings=warnings, units=units)
     figs = [fig]
     if fig is None:
-        figs = [_figure(profiles, title, (), table=True, warnings=warnings),
-                _figure(profiles, title, kinds)]
+        figs = [_figure(profiles, title, (), table=True, warnings=warnings, units=units),
+                _figure(profiles, title, kinds, units=units)]
     if not notes.strip():
         return figs
     last = figs[-1]
@@ -487,12 +491,13 @@ def first_pages(profiles: list[Profile], title: str = "", notes: str = "") -> li
     return [*figs, *summary.note_pages(last, notes, PAGE[1] - lowest + summary.NOTE_GAP_IN)]
 
 
-def page_figures(profiles: list[Profile], title: str = "", notes: str = "", after_first=()
-                 ) -> list:
+def page_figures(profiles: list[Profile], title: str = "", notes: str = "", after_first=(),
+                 units: str = "sensor") -> list:
     """The chart's pages: the first (`first_pages`), the figures `after_first` (the user's own
-    graphs, `plot.py`), then the other graphs two to a page (`page_graphs`)."""
-    return first_pages(profiles, title, notes) + list(after_first) + [
-        _figure(profiles, title, kinds) for kinds in page_graphs(profiles)]
+    graphs, `plot.py`), then the other graphs two to a page (`page_graphs`). `units` as for
+    `_figure`."""
+    return first_pages(profiles, title, notes, units) + list(after_first) + [
+        _figure(profiles, title, kinds, units=units) for kinds in page_graphs(profiles)]
 
 
 # ---- light maps ----------------------------------------------------------------------------
@@ -683,10 +688,12 @@ def depth_bar(top: float, um_per_dof: float) -> tuple[float, str]:
     return um_per_dof, "μm"
 
 
-def _bars(depth: bool, top: float, mags, pitches, depth_scales=()):
+def _bars(depth: bool, top: float, mags, pitches, depth_scales=(), groups=None):
     """Where one graph's scale bars sit, in inches from the graph's edges: (right-hand bars,
     left-hand bars, inches the right ones take, inches the left ones take). Blur and lateral CA
-    convert to the sensor by M and have px bars too; the axial graphs, in depths of field, have
+    on the sensor convert to the subject by M and have px bars too; at the subject (with
+    `groups`, `subject_groups`), a bar per (magnification, pixel size) on the right gives them
+    on the sensor, px left of it and um right of it. The axial graphs, in depths of field, have
     one bar per `depth_scales` (um at the subject per depth of field, heading)."""
     def numbers(scale):
         return _numbers_in(top * scale)
@@ -700,6 +707,13 @@ def _bars(depth: bool, top: float, mags, pitches, depth_scales=()):
         for um, _ in depth_scales:
             bar_in.append(edge + (BAR_GAP_IN if bar_in else DEPTH_BAR_GAP_IN))
             edge = bar_in[-1] + BAR_TICK_IN + numbers(depth_bar(top, um)[0])
+    elif groups is not None:
+        # right: per magnification and pixel size, px left of the bar and um on the sensor right
+        # of it, its heading (the magnification) centered over it, each side clear of the next
+        for mag, pitch in groups:
+            head = _width_pt(mag_label(mag), weight="bold") / 72
+            bar_in.append(edge + BAR_GAP_IN + max(BAR_TICK_IN + numbers(mag / pitch), head / 2))
+            edge = bar_in[-1] + max(BAR_TICK_IN + numbers(mag), head / 2)
     else:
         # right: um at the subject per magnification, the numbers right of each bar, and each
         # bar's heading (right-aligned with its numbers) clear of the one before
@@ -718,17 +732,35 @@ def _bars(depth: bool, top: float, mags, pitches, depth_scales=()):
     return bar_in, left_in, edge, ledge
 
 
+def subject_groups(profiles: list[Profile], mags: list[float]) -> list[tuple[float, float]]:
+    """The right-hand scales of a width at the subject: (magnification, pixel um) for each of
+    `mags` (magnifications as `_by_closeness` gives them) and each pixel size among the profiles
+    whose magnification it stands for, smallest magnification first."""
+    every = _by_closeness([p.optics.magnification for p in profiles])
+    out = []
+    for mag in mags:
+        mine = [p.optics.pixel_um for p in profiles
+                if max(r for r in every if r <= p.optics.magnification) == mag]
+        out += [(mag, pitch) for pitch in _distinct(mine)]
+    return out
+
+
 def _figure(profiles: list[Profile], title: str = "",
             kinds: tuple[str, ...] = ("blur", "lateral_ca"), table: bool = False,
-            warnings: list[str] = ()):
+            warnings: list[str] = (), units: str = "sensor"):
     """Draw one page of the chart, the graphs `kinds` (none, one or two) stacked, and return the
-    matplotlib figure. Blur and lateral CA read on the sensor on the left (um and px, the same
-    scale for every lens), and in um at the subject on the right, per magnification.
+    matplotlib figure. `units` is what blur and lateral CA read in on the left: "sensor" (um and
+    px on the sensor, the same scale for every lens; um at the subject on the right, per
+    magnification) or "subject" (um at the subject, the same scale for every lens, which a
+    comparison of different magnifications may want; the sensor on the right).
     With `table` it is the first page: the summary table (`summary.table`) goes between the
     legend and the graphs, and the `warnings` (`page_warnings`) under it. They never make the
     graph smaller than it would be without them: where they would, the result is None (the
     first page then goes without its graph, `first_pages`)."""
-    curves = [_Curves(p, sensor=True) for p in profiles]
+    if units not in UNITS:
+        raise ValueError(f"units must be one of {UNITS}, not {units!r}")
+    sensor = units == "sensor"
+    curves = [_Curves(p, sensor=sensor) for p in profiles]
     # A px scale bar per pixel size. Magnifications within MAG_MERGE of each other share a
     # scale (their average): 2X and 2.1X are both 2X.
     pitches = _distinct([c.p.optics.pixel_um for c in curves])
@@ -736,6 +768,7 @@ def _figure(profiles: list[Profile], title: str = "",
     # right, subject rows below): enough to read any lens's between them, and they fit.
     every = _by_closeness([c.p.optics.magnification for c in curves])
     mags = [every[0], every[-1]] if len(every) > 2 else every
+    groups = None if sensor else subject_groups(profiles, mags)
 
     tops = {}
     for kind in kinds:
@@ -762,7 +795,7 @@ def _figure(profiles: list[Profile], title: str = "",
     nas = [nas[0], nas[-1]] if len(nas) > 2 else nas
     depth_scales = [scale for _, scale in nas]               # (um per depth of field, lens)
     layout = {k: ([], [], 0.0, 0.0) if GRAPHS[k][1] == FRACTION else
-              _bars(GRAPHS[k][1] == DEPTH, tops[k], mags, pitches, depth_scales)
+              _bars(GRAPHS[k][1] == DEPTH, tops[k], mags, pitches, depth_scales, groups)
               for k in kinds}
 
     W, H = PAGE
@@ -776,6 +809,9 @@ def _figure(profiles: list[Profile], title: str = "",
             continue
         depth = GRAPHS[kind][1] == DEPTH
         if depth:                    # headings and "Subject" end with the last bar's numbers
+            right = max(right, edge)
+            continue
+        if not sensor:          # the words Sensor and the width end with the last bar's numbers
             right = max(right, edge)
             continue
         words = _width_pt("Subject", weight="bold") / 72
@@ -927,6 +963,8 @@ def _figure(profiles: list[Profile], title: str = "",
             ax.set_ylabel("Illumination (%)", fontsize=9, fontweight="bold")
         elif kind_type == DEPTH:
             _depth_scales(ax, ymax, depth_scales, bar_in, width)
+        elif not sensor:
+            _subject_scales(ax, ymax, groups, bar_in, width, widths)
         else:
             # which lenses each px bar is for: the first of them (one circled letter fits)
             heads = [next(i for i, c in enumerate(curves)
@@ -1073,6 +1111,23 @@ def _depth_scales(ax, ymax, depth_scales, bar_in, width):
     ax.set_ylabel("Fraction of Depth of Field", fontsize=9, fontweight="bold")
 
 
+def _subject_scales(ax, ymax, groups, bar_in, width, widths):
+    """Heights in um at the subject, on the graph's own axis. On the right, one bar per
+    (magnification, pixel size), `groups`, gives them on the sensor: px left of the bar and um
+    right of it, headed by its magnification, with "Sensor" and the image width under them."""
+    xs = [1 + b / width for b in bar_in]
+    for (mag, pitch), x in zip(groups, xs, strict=True):
+        _bar(ax, ymax, mag, x, "right")
+        _unit(ax, ymax, mag, x, "μm", 1)
+        _bar(ax, ymax, mag / pitch, x, "left")
+        _unit(ax, ymax, mag / pitch, x, "px", -1)
+        _heading(ax, x, mag_label(mag))
+    mag = groups[-1][0]
+    _right_words(ax, ymax, [(mag, "") for _ in groups], xs, ["Sensor", f"({widths} wide)"],
+                 1 + (bar_in[-1] + BAR_TICK_IN + _numbers_in(ymax * mag)) / width)
+    ax.set_ylabel("Subject μm", fontsize=9, fontweight="bold")
+
+
 def _sensor_scales(ax, ymax, mags, pitches, heads, bar_in, left_in, width, widths):
     """Heights on the sensor: um on the graph's own axis, then px on a bar per pixel size beyond
     its numbers (headed, when there are several, by the circled letter of the first lens each
@@ -1155,7 +1210,7 @@ def write_image(fig, folder: Path, name: str, box: Bbox | None = None) -> list[P
 
 
 def draw(profiles: list[Profile], path: str | Path, title: str = "", pages=(), images=(),
-         image_pages=(), notes: str = "", plots=()) -> list[Path]:
+         image_pages=(), notes: str = "", plots=(), units: str = "sensor") -> list[Path]:
     """Write the chart for `profiles`: `<path>.pdf`, the summary first (`summary.py`, with the
     user's `notes` at its top) with the blur graph under it, then the other graphs flowed two to
     a page (`page_figures`), and each graph on its own
@@ -1168,7 +1223,8 @@ def draw(profiles: list[Profile], path: str | Path, title: str = "", pages=(), i
     `plots` (name, figure; `plot.py`) are a comparison's measure-against-parameter graphs: each
     goes in the charts folder as `<name>.<plot name>` and in the PDF, two to a page where they
     fit, on the first pages after the summary page. The summary table, with the title and legend
-    over it, is also an image of its own: `<name>.summary`. Returns the files written."""
+    over it, is also an image of its own: `<name>.summary`. `units` as for `_figure`. Returns
+    the files written."""
     if (pages or images) and len(profiles) != 1:
         raise ValueError("extra pages go only with a chart of one lens")
     base = Path(path)
@@ -1184,7 +1240,7 @@ def draw(profiles: list[Profile], path: str | Path, title: str = "", pages=(), i
         plot_images.append(files[0])
         written += files
         plt.close(f)
-    figs = page_figures(profiles, title, notes, _image_pages(plot_images))
+    figs = page_figures(profiles, title, notes, _image_pages(plot_images), units)
     extra = [_image_page(Path(i)) for i in image_pages]
     with PdfPages(pdf) as doc:
         for f in [*figs, *pages, *extra]:
@@ -1195,7 +1251,7 @@ def draw(profiles: list[Profile], path: str | Path, title: str = "", pages=(), i
         plt.close(f)
     written = [pdf, *written]
     for kind in graphs(profiles):
-        f = _figure(profiles, title, (kind,))
+        f = _figure(profiles, title, (kind,), units=units)
         split = getattr(f, "light_split_in", None)
         if split is None:
             written += write_image(f, folder, f"{stem}.{kind}")

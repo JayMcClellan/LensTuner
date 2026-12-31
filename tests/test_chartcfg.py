@@ -30,9 +30,12 @@ def test_what_is_written_is_read_back(lenses):
     assert (cfg.title, cfg.plot, cfg.brand) == ("Lens A, then B", "center_blur:f_number,na:na",
                                                 "My brand")
     assert cfg.output == folder.resolve() / "compare" and cfg.folder == folder.resolve()
-    assert cfg.smooth == 0
-    chartcfg.write(paths, folder / "compare", plot="center_blur:f_number", smooth=3)
-    assert chartcfg.load(folder).smooth == 3
+    assert cfg.smooth == 0 and cfg.units == "sensor"
+    assert "units" not in (folder / chartcfg.FILE).read_text(encoding="utf-8")    # the default
+    chartcfg.write(paths, folder / "compare", plot="center_blur:f_number", smooth=3,
+                   units="subject")
+    cfg = chartcfg.load(folder)
+    assert (cfg.smooth, cfg.units) == (3, "subject")
 
 
 def test_the_profiles_are_written_relative_to_the_folder_and_the_name_only_when_it_differs(lenses):
@@ -76,6 +79,8 @@ def test_profiles_may_be_given_in_full(lenses):
     ('profiles = ["../a/a.profile.json"]\nlabels = [3]\n', "list of names in quotes"),
     ('profiles = ["../a/a.profile.json"]\nlabels = "a"\n', "list of names in quotes"),
     ('profiles = ["../a/a.profile.json"]\nlabels = [""]\n', "each label must be some text"),
+    ('profiles = ["../a/a.profile.json"]\nunits = "mm"\n', 'units must be "sensor"'),
+    ('profiles = ["../a/a.profile.json"]\nunits = 1\n', 'units must be "sensor"'),
     ('profiles = [\n', "chart.cfg"),
 ])
 def test_a_wrong_chart_cfg_is_refused_with_a_message(lenses, text, message):
