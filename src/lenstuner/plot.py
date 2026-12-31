@@ -100,8 +100,8 @@ METRICS: dict[str, tuple[str, str, Callable, str, bool]] = {
                     _depth("astigmatism", True), DEPTH, True),
     "magnification": ("Magnification", "Measured magnification", _magnification, PLAIN, False),
     "distortion": ("Distortion", "Distortion at 0.7 field, %", _distortion, PLAIN, False),
-    "na": ("Measured NA", "Measured NA", _na, PLAIN, False),
-    "na_percent": ("Measured NA", "Measured NA, % of nominal", _na_percent, PLAIN, False),
+    "na": ("Measured NA", "Measured NA", _na, PLAIN, True),
+    "na_percent": ("Measured NA", "Measured NA, % of nominal", _na_percent, PLAIN, True),
 }
 #: A line drawn beside a measure's curve where there is something to compare it with (the blur
 #: has the Diffraction Limit): its legend entry, and its value for a profile.
@@ -266,7 +266,7 @@ def figure(profiles: list[Profile], metric: str, param: str, title: str = "", sm
     W, H = chart.PAGE
     title_lines = chart._wrap(title, 58) if title else []
     title_h = 0.24 * len(title_lines) + 0.12 if title else 0.0
-    if reference and kind == WIDTH:
+    if reference:                      # the reference line (the nominal NA, say) inside too
         top = chart.nice_top(max(highest, max(reference)))
     elif kind == DEPTH:
         top = max(chart.nice_top(highest), chart.MIN_DEPTH_TOP)

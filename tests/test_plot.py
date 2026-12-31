@@ -243,9 +243,11 @@ def test_the_measured_na_is_plotted_against_the_nominal_one_where_it_was_measure
                                                            100 * 0.0300 / 0.0312])
     assert list(ax.lines[1].get_ydata()) == [100.0, 100.0]          # the nominal, dashed
     assert [t.get_text() for t in ax.get_legend().get_texts()] == ["Measured NA", "Nominal"]
+    assert ax.get_ylim()[0] == 0 and ax.get_ylim()[1] > 102.4      # from zero, both inside
     matplotlib.pyplot.close(fig)
     fig = plot.figure(lenses, "na", "f_number")
     assert list(fig.axes[0].lines[1].get_ydata()) == [0.0625, 0.0312]
+    assert fig.axes[0].get_ylim() == (0, 0.1)
     assert [t.get_text() for t in fig.axes[0].get_legend().get_texts()] == [
         "Measured NA", "Nominal NA"]
     matplotlib.pyplot.close(fig)

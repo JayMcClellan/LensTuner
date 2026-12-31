@@ -28,7 +28,9 @@ writes a profile and a chart, and corrects images, stacked or not, with the prof
    from the NA and magnification, the magnification as measured): a point per profile in order of
    the setting, the Blur graph's scales for a width and the focus graphs' for a depth (the same
    functions draw them), one scale for anything else, a log axis for ratios, the Diffraction
-   Limit beside a blur. A `[params]` table in `lenstuner.cfg` (`settings._params`: names of
+   Limit beside a blur and the nominal NA beside the measured one. Sizes and the NA read from
+   zero, so a few percent's scatter looks like what it is; the magnification and distortion
+   span their points. A `[params]` table in `lenstuner.cfg` (`settings._params`: names of
    letters, digits and underscores, a number or `{ value, label }`) adds the user's own settings,
    kept in the profile with the others, with a linear axis labeled as given (else the name as
    words). `-smooth=degree` (1 to 6) leaves the points as dots under a polynomial of that degree
