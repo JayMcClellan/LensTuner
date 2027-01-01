@@ -258,3 +258,95 @@ def test_params_are_checked(folder, params, message):
     write(folder, GOOD + f"[params]\n{params}\n")
     with pytest.raises(SettingsError, match=message):
         settings.load(folder)
+
+
+STACK = """# Stack settings, written 2027-01-01 17:18:22
+name = "Mitutoyo 20x/0.42, +40 mm"
+magnification = 20
+na = 0.42
+pixel_pitch_um = 4.51
+axis = "Z"
+start = -0.015
+end = 0.015
+step_um = 0.9375
+frames = 33
+
+grid_square_mm = 0.2
+[params]
+infinity_mm = 0.0
+tube = { value = 40, label = "Tube offset, mm" }
+"""
+
+
+def stacks(folder, change=None, where="target2"):
+    """A stack.cfg in each series' folder, the one in `where` changed by `change`."""
+    for p in settings.find_series(folder):
+        text = STACK.replace(*change) if change and p.name == where else STACK
+        (p / settings.STACK_FILE).write_text(text, encoding="utf-8")
+
+
+def test_stack_files_that_agree_make_the_settings(folder):
+    """Without a lenstuner.cfg, the stack.cfg in each series' folder makes it: their settings
+    and params, the rest (the capture's own notes) left out and named."""
+    stacks(folder)
+    path = settings.write_from_stacks(folder)
+    text = path.read_text(encoding="utf-8")
+    assert "made from the stack.cfg in target1, target2, target10" in text
+    assert "Left out, as they aren't LensTuner settings: axis, start, end, frames" in text
+    assert tomllib.loads(text) == {
+        "name": "Mitutoyo 20x/0.42, +40 mm", "magnification": 20, "na": 0.42,
+        "pixel_pitch_um": 4.51, "step_um": 0.9375, "grid_square_mm": 0.2,
+        "params": {"infinity_mm": 0.0, "tube": {"value": 40, "label": "Tube offset, mm"}}}
+    s = settings.load(folder)
+    assert (s.name, s.pixel_um, s.step_um, s.magnification, s.grid_square_mm, s.na) == (
+        "Mitutoyo 20x/0.42, +40 mm", 4.51, 0.9375, 20.0, 0.2, 0.42)
+
+
+@pytest.mark.parametrize("change,message", [
+    (("magnification = 20", "magnification = 24"),
+     r"differ in magnification \(target1: 20; target2: 24; target10: 20\)"),
+    (("step_um = 0.9375", "step_um = 0.625"), "differ in step_um"),
+    (("grid_square_mm = 0.2\n", ""), r"differ in grid_square_mm \(target1: 0.2; target2: none"),
+    (("infinity_mm = 0.0", "infinity_mm = 10.0"), "differ in params"),
+])
+def test_stack_files_that_differ_stop_with_what_differs(folder, change, message):
+    stacks(folder, change)
+    with pytest.raises(SettingsError, match=message):
+        settings.write_from_stacks(folder)
+    assert not (folder / settings.FILE).exists()
+
+
+def test_the_capture_notes_may_differ(folder):
+    stacks(folder, ("frames = 33", "frames = 31"))
+    assert settings.write_from_stacks(folder) is not None
+
+
+def test_every_series_needs_its_stack_file(folder):
+    stacks(folder)
+    (folder / "target10" / settings.STACK_FILE).unlink()
+    with pytest.raises(SettingsError, match=r"only some focus series have a stack.cfg "
+                                            r"\(target10 doesn't\)"):
+        settings.write_from_stacks(folder)
+    assert settings.from_stacks(folder / "target1") is None       # no series there: none
+
+
+def test_a_stack_file_beside_old_frames_folders_counts(folder):
+    (folder / "target1" / "frames").mkdir()
+    (folder / "target1" / "frames" / "000.tif").write_bytes(b"x")
+    stacks(folder)
+    for p in ("target1", "target2", "target10"):
+        (folder / p / "frames" / settings.STACK_FILE).unlink(missing_ok=True)
+        (folder / p / settings.STACK_FILE).write_text(STACK, encoding="utf-8")
+    assert settings.write_from_stacks(folder) is not None
+
+
+def test_stack_files_are_used_and_the_measurement_goes_on(folder, capsys, monkeypatch):
+    """lenstuner with stack.cfg files and no lenstuner.cfg writes it and measures: here the
+    series have no frames, so measuring is what fails."""
+    stacks(folder)
+    monkeypatch.chdir(folder)
+    assert main([]) == 1
+    out = capsys.readouterr()
+    assert "made one from the focus series' stack.cfg files" in out.out
+    assert "REQUIRED" not in out.out and out.err
+    assert settings.load(folder).step_um == 0.9375

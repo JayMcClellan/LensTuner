@@ -64,9 +64,13 @@ writes a profile and a chart, and corrects images, stacked or not, with the prof
 the folder measured, not on the command line, so they stay with the data and are easy to edit.
 Its lines are TOML (`key = value`, text in quotes, `#` comments), read with `tomllib`, because it
 reads like plain settings; the file is named `.cfg`, which tells a user what it is. No setting is read from EXIF or from
-other files beside the frames (a file's metadata only says how to read its values, see Image
-I/O).
-- Without the file, LensTuner writes a commented template there (all of it comments, naming the
+other files beside the frames, except a `stack.cfg` standing in for a missing `lenstuner.cfg`
+(a file's metadata only says how to read its values, see Image I/O).
+- Without the file, a `stack.cfg` in every series' folder (TOML, as capture software may write)
+  makes it (`settings.from_stacks`): their LensTuner settings and `[params]`, which must be the
+  same in all of them, anything else left out and named in a comment; then the measurement goes
+  on. A series without one, or a setting that differs, stops with the reason and writes nothing.
+- Without either, LensTuner writes a commented template there (all of it comments, naming the
   series and images it found) and stops; the user fills in the REQUIRED values.
 - Plain keys, no sections. Required: `pixel_pitch_um` (for the images as saved, after any binning
   or scaling), `step_um` (focus movement per frame, + when camera and target move apart from

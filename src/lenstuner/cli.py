@@ -2,7 +2,8 @@
 
 `lenstuner` alone measures the focus series in the current folder as its lenstuner.cfg says
 (`settings.py`); `lenstuner <folder>` (or its lenstuner.cfg) measures that folder. Without a
-lenstuner.cfg it writes a template to fill in and stops.
+lenstuner.cfg it makes one from the series' stack.cfg files and measures, or without those, writes
+a template to fill in and stops.
 
 Otherwise one action with `-key` or `-key=value` options and bare file paths: -correct[=light|ca|
 blur] or -chart. Anything wrong stops with a short message and a usage line.
@@ -225,7 +226,8 @@ def _usage(action: str | None) -> str:
 
 def _measure(where: Path) -> int:
     """Measure the folder `where` (or the folder of the lenstuner.cfg `where`) as its
-    lenstuner.cfg says; without one, write the template and stop."""
+    lenstuner.cfg says; without one, make it from the series' stack.cfg files and go on, or
+    without those, write the template and stop."""
     from lenstuner import settings
 
     if where.is_file():
@@ -244,6 +246,12 @@ def _measure(where: Path) -> int:
                   f"{settings.TARGET}2, ...)\n"
                   f"{_usage(None)}", file=sys.stderr)
             return 1
+        path = settings.write_from_stacks(where)
+        if path is not None:
+            print(f"There was no {settings.FILE} here, so LensTuner made one from the focus "
+                  f"series' {settings.STACK_FILE} files: {path.resolve()}")
+            _measure_with(settings.load(where))
+            return 0
         path = settings.write_template(where)
         print(f"There was no {settings.FILE} here, so LensTuner wrote one: {path.resolve()}\n"
               "Fill in the values marked REQUIRED and run lenstuner again.")

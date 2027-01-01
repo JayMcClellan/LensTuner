@@ -9,10 +9,14 @@ stops. The series of one measurement are pooled, so they share all the settings.
 A `light` folder (its frames, in light/frames or in it directly) holds a flat field: frames of an
 even, out-of-focus white. The light falloff is measured from it (and only from it), and it is
 never a focus series.
+
+Without a lenstuner.cfg, a `stack.cfg` in each series' folder (TOML, as capture software may write
+beside the frames) can stand in: the settings in them, which must agree, make the lenstuner.cfg.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import tomllib
@@ -20,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 FILE = "lenstuner.cfg"         # its lines are TOML: key = value, text in quotes, # comments
+STACK_FILE = "stack.cfg"       # a series' own settings, beside its frames (see from_stacks)
 TARGET = "target"            # a focus series is a folder named target1, target2, ... holding
 #                              its frames
 FRAMES = "frames"            # ... or, laid out before, a folder of this name in it (target1/frames)
@@ -326,4 +331,77 @@ def template(folder: Path) -> str:
 def write_template(folder: Path) -> Path:
     path = Path(folder) / FILE
     path.write_text(template(Path(folder)), encoding="utf-8")
+    return path
+
+
+def _toml(value) -> str:
+    """value as TOML: text, a number, true/false, or an inline table or list of them."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)      # a JSON string is a TOML basic string
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{k} = {_toml(v)}" for k, v in value.items()) + " }"
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml(v) for v in value) + "]"
+    return json.dumps(str(value))
+
+
+def _stack_file(series: Path) -> Path:
+    """Where a series' stack.cfg is: in its folder (target1, not target1/frames)."""
+    folder = series.parent if series.name == FRAMES else series
+    return folder / STACK_FILE
+
+
+def from_stacks(folder: Path) -> str | None:
+    """The text of a lenstuner.cfg made from the stack.cfg in each series' folder, or None when
+    none has one. Only their settings (and [params]) are used; anything else in them is left out,
+    and named in a comment. Raises SettingsError if only some series have one, or if they differ
+    in any setting."""
+    folder = Path(folder)
+    files = [_stack_file(p) for p in find_series(folder)]
+    have = [f for f in files if f.is_file()]
+    if not have:
+        return None
+
+    def name(f):
+        return f.parent.relative_to(folder).as_posix()
+
+    if len(have) < len(files):
+        missing = ", ".join(name(f) for f in files if not f.is_file())
+        raise SettingsError(f"{folder}: no {FILE}, and only some focus series have a "
+                            f"{STACK_FILE} ({missing} doesn't): give each one, or write the "
+                            f"{FILE}")
+    read = [(f, _read(f)) for f in have]
+    keys = [k for k in dict.fromkeys(k for _, d in read for k in d) if k in KEYS]
+    ignored = [k for k in dict.fromkeys(k for _, d in read for k in d) if k not in KEYS]
+    merged = {}
+    for key in keys:
+        values = [(f, d.get(key)) for f, d in read]
+        if any(v != values[0][1] for _, v in values):
+            said = "; ".join(f"{name(f)}: {'none' if v is None else _toml(v)}" for f, v in values)
+            raise SettingsError(f"{folder}: the focus series' {STACK_FILE} files differ in "
+                                f"{key} ({said}): make them agree, or write the {FILE}")
+        merged[key] = values[0][1]
+
+    lines = [f"# LensTuner settings, made from the {STACK_FILE} in "
+             f"{', '.join(name(f) for f in have)}."]
+    if ignored:
+        lines.append(f"# Left out, as they aren't LensTuner settings: {', '.join(ignored)}.")
+    table = merged.pop(PARAMS, None) if isinstance(merged.get(PARAMS), dict) else None
+    lines += [f"{k} = {_toml(v)}" for k, v in merged.items()]   # a bad params, for load to refuse
+    if table is not None:
+        lines += ["", f"[{PARAMS}]"] + [f"{k} = {_toml(v)}" for k, v in table.items()]
+    return "\n".join(lines) + "\n"
+
+
+def write_from_stacks(folder: Path) -> Path | None:
+    """Writes the lenstuner.cfg that from_stacks makes, if it makes one; returns its path."""
+    text = from_stacks(folder)
+    if text is None:
+        return None
+    path = Path(folder) / FILE
+    path.write_text(text, encoding="utf-8")
     return path

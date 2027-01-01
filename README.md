@@ -104,6 +104,11 @@ na = 0.28                 # nominal numerical aperture
 
 and run `lenstuner` again.
 
+If each series' folder holds a `stack.cfg` (the same kind of TOML file, as capture software may
+write beside the frames), LensTuner makes `lenstuner.cfg` from them instead and goes on to measure.
+It takes the settings above (and `[params]`) from them and leaves out anything else. The series
+must agree on every setting; if they differ, LensTuner says where and stops.
+
 **4. Read the results.** LensTuner writes, in the same folder:
 - `my_10x_lens.profile.json`: the profile, for comparing lenses and correcting images
 - `my_10x_lens.chart.pdf`: the report, with a summary table and the graphs
